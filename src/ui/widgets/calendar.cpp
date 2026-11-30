@@ -267,6 +267,15 @@ QDate Calendar::dateAt(const QPoint &p) const {
     return !displayOutside && result.month() != monthShown() ? QDate() : result;
 }
 bool Calendar::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::Wheel && wheelExpansion) {
+        auto grid = findChild<QAbstractItemView *>();
+        auto wheel = static_cast<QWheelEvent *>(event);
+        if (grid && watched == grid->viewport() &&
+            (wheel->phase() == Qt::ScrollEnd || grid->indexAt(wheel->position().toPoint()).row() > 0) && wheelExpansion(wheel)) {
+            event->accept();
+            return true;
+        }
+    }
     // Qt turns the month on a wheel event but leaves it unaccepted, so the page would scroll as well.
     if (event->type() == QEvent::Wheel && !wheelChangesMonth) {
         event->ignore();

@@ -41,6 +41,9 @@ bool Controller::hasEditorChanges() const {
     return (selected || !title->text().trimmed().isEmpty()) && editorContents() != editorBaseline;
 }
 bool Controller::eventFilter(QObject *watched, QEvent *event) {
+    if ((watched == floating && event->type() == QEvent::NonClientAreaMouseButtonPress) ||
+        (qobject_cast<QSizeGrip *>(watched) && event->type() == QEvent::MouseButtonPress))
+        finishFloatingExpansion();
     if (watched == date) {
         if (event->type() == QEvent::FocusIn || event->type() == QEvent::MouseButtonPress) {
             ++dateFocusGeneration;

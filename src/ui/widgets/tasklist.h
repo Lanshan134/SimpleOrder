@@ -3,9 +3,12 @@
 #include <QApplication>
 #include <QListWidget>
 #include <QMouseEvent>
+#include <QElapsedTimer>
 #include <functional>
+#include <optional>
 
 class QMenu;
+class QTimer;
 
 // 昨天, 今天 or 明天, and empty for any other day.
 QString relativeDay(const QDate &date, const QDate &today);
@@ -21,6 +24,13 @@ class TaskList : public QListWidget {
     bool movedPastDrag = false;
     QPoint pressedAt;
     bool inCheck(const QPoint &p) const;
+    struct FeedbackState {
+        qreal fromFraction, toFraction, fromTick;
+        bool completed;
+        QElapsedTimer clock;
+    };
+    QHash<qint64, FeedbackState> planFeedbacks;
+    QTimer *feedbackTimer = nullptr;
 
   public:
     std::function<void(qint64)> edit, contextEdit, complete, togglePin;
@@ -30,6 +40,9 @@ class TaskList : public QListWidget {
     void snapToRows();
     void fill(const QList<Item> &items, bool headings = false);
     void setPreviewOnly(bool enabled);
+    struct FeedbackFrame { qreal fraction, tick; };
+    std::optional<FeedbackFrame> feedbackFrame(qint64 id) const;
+    void showCompletionFeedback(const Item &before, const Item &after);
 
   protected:
     void mousePressEvent(QMouseEvent *event) override {

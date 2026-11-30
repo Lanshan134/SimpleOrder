@@ -168,7 +168,7 @@ void Controller::floatingSmokeTest(const QString &directory) {
     settings.setValue("opacity", 100);
     applyFloatingAppearance();
 
-    // Over the floating calendar page a wheel event scrolls the list or the page, never the month (#15).
+    // Lists and page chrome keep their scrolling rules; grid expansion is covered in calendarSmokeTest.
     auto grid = floatCal->findChild<QAbstractItemView *>();
     const auto months = [&] { return QDate(floatCal->yearShown(), floatCal->monthShown(), 1); };
     const auto prepare = [&](int count, bool atEnd) {
@@ -190,20 +190,6 @@ void Controller::floatingSmokeTest(const QString &directory) {
                     cal->monthShown() == monday.month(),
                 "wheel over the floating calendar page keeps the month and the selected date");
     };
-    for (QSize size : {QSize(390, 340), QSize(420, 480), QSize(420, 900)})
-        for (int count : {0, 3, 8}) {
-            resize(size, false);
-            for (int angle : {-120, 120, -15})
-                for (bool atEnd : {false, true}) {
-                    prepare(count, atEnd);
-                    const int before = pageBar->value(), listBefore = listBar->value();
-                    wheelAt(grid->viewport(), QPoint(60, atEnd ? grid->viewport()->height() - 12 : 60), angle);
-                    require(listBar->value() == listBefore &&
-                                (angle < 0 ? pageBar->value() > before || before == pageBar->maximum()
-                                           : pageBar->value() < before || before == 0),
-                            "wheel over the grid scrolls the page");
-                }
-        }
     // The short page: the list moves first, the event that reaches its end moves only the list, the next one
     // moves only the page. The same holds on the way back.
     resize(QSize(390, 340), false);

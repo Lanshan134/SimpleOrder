@@ -484,3 +484,231 @@ void Controller::interactionSmokeTest(const QString &dir) {
     require(ExtractIconExW(exe.c_str(), -1, nullptr, nullptr, 0) >= 1, "the executable carries the icon");
 #endif
 }
+
+void Controller::planFeedbackSmokeTest(const QString &directory) {
+    const auto require = [](bool ok, const char *why) {
+        if (!ok)
+            throw std::runtime_error(why);
+    };
+    const auto pause = [](int milliseconds) {
+        QEventLoop loop;
+        QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    const auto rowFor = [](TaskList *list, qint64 id) -> QListWidgetItem * {
+        for (int n = 0; n < list->count(); ++n)
+            if (list->item(n)->data(Qt::UserRole).toLongLong() == id)
+                return list->item(n);
+        return nullptr;
+    };
+    const auto click = [&](TaskList *list, qint64 id) {
+        auto row = rowFor(list, id);
+        require(row != nullptr, "ring click row exists");
+        list->scrollToItem(row);
+        QApplication::processEvents();
+        const QPoint at(scaled(list, 17), list->visualItemRect(row).center().y());
+        QMouseEvent press(QEvent::MouseButtonPress, at, list->viewport()->mapToGlobal(at),
+                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, at, list->viewport()->mapToGlobal(at),
+                             Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(list->viewport(), &press);
+        QApplication::sendEvent(list->viewport(), &release);
+    };
+    const QDate today = QDate::currentDate();
+    const auto stored = [&](qint64 id, QDate date = QDate::currentDate()) {
+        for (const auto &i : store.all())
+            if (i.id == id)
+                return planState(i, date);
+        return Item{};
+    };
+    const auto oldShow = settings.value("showCompleted", true), oldRows = settings.value("planRows", 2);
+    dirty = false;
+    selected = 0;
+    closeEditor();
+    store.clearItems();
+    settings.setValue("showCompleted", true);
+    settings.setValue("planRows", 6);
+    applyPreferences();
+    manager->show();
+    manager->resize(1180, 780);
+    floating->show();
+    calendarView = false;
+    stack->setCurrentIndex(0);
+    Item task;
+    task.title = "圆环普通任务";
+    task.date = today.toString(Qt::ISODate);
+    task.id = store.save(task).id;
+    Item quota;
+    quota.type = "plan";
+    quota.title = "圆环三次计划";
+    quota.target = 3;
+    quota.showCalendar = true;
+    quota.rule = {{"kind", "quota"}, {"period", "week"}, {"start", today.addDays(-14).toString(Qt::ISODate)}};
+    quota.id = store.save(quota).id;
+    QList<qint64> samples;
+    for (int goal : {1, 12, 13}) {
+        Item sample;
+        sample.type = "plan";
+        sample.title = QString("圆环 %1 次示例").arg(goal);
+        sample.target = goal;
+        sample.progress = goal / 2;
+        sample.id = store.save(sample).id;
+        samples << sample.id;
+    }
+    refresh();
+    // Render independently of animation clocks: partial fills must be visible at small icon sizes.
+    QImage examples(340, 180, QImage::Format_ARGB32_Premultiplied);
+    examples.fill(Qt::white);
+    QWidget sampleWindow;
+    sampleWindow.setProperty("uiScale", 1.5);
+    sampleWindow.setProperty("lightText", true);
+    sampleWindow.setProperty("strongInk", true);
+    sampleWindow.setProperty("surfaceOpacity", 0.0);
+    sampleWindow.setProperty("foregroundOpacity", .4);
+    TaskList sampleList(&sampleWindow);
+    QImage lightExamples(510, 270, QImage::Format_ARGB32_Premultiplied);
+    lightExamples.fill(QColor("#1f2328"));
+    QImage transparentExamples(510, 270, QImage::Format_ARGB32_Premultiplied);
+    transparentExamples.fill(Qt::transparent);
+    const QList<QPair<int, int>> amounts{{0, 3}, {1, 3}, {2, 3}, {3, 3}, {6, 12}, {6, 13}};
+    QList<int> blueCounts;
+    for (int n = 0; n < amounts.size(); ++n) {
+        const int progress = amounts[n].first, goal = amounts[n].second;
+        QStandardItemModel model(1, 1);
+        const QModelIndex index = model.index(0, 0);
+        model.setData(index, QString("圆环 %1/%2").arg(progress).arg(goal));
+        model.setData(index, -100 - n, Qt::UserRole);
+        model.setData(index, QColor("#6b97c6"), Qt::UserRole + 1);
+        model.setData(index, true, Qt::UserRole + 2);
+        model.setData(index, progress == goal, Qt::UserRole + 3);
+        model.setData(index, progress, Qt::UserRole + 8);
+        model.setData(index, goal, Qt::UserRole + 9);
+        QImage row(340, 30, QImage::Format_ARGB32_Premultiplied);
+        row.fill(Qt::white);
+        QStyleOptionViewItem option;
+        option.rect = row.rect();
+        option.widget = all;
+        option.font = all->font();
+        {
+            QPainter painter(&row);
+            all->itemDelegate()->paint(&painter, option, index);
+        }
+        int blue = 0;
+        for (int x = 7; x < 27; ++x)
+            for (int y = 4; y < 25; ++y) {
+                const QColor color = row.pixelColor(x, y);
+                blue += color.blue() > color.red() + 50 && color.blue() > color.green() + 20;
+            }
+        blueCounts << blue;
+        QPainter painter(&examples);
+        painter.drawImage(0, n * 30, row);
+        QImage lightRow(510, 45, QImage::Format_ARGB32_Premultiplied);
+        lightRow.fill(Qt::transparent);
+        option.rect = lightRow.rect();
+        option.widget = &sampleList;
+        option.font.setPixelSize(qRound(all->font().pixelSize() * 1.5));
+        {
+            QPainter lightPainter(&lightRow);
+            sampleList.itemDelegate()->paint(&lightPainter, option, index);
+        }
+        QPainter lightPainter(&lightExamples), transparentPainter(&transparentExamples);
+        lightPainter.drawImage(0, n * 45, lightRow);
+        transparentPainter.drawImage(0, n * 45, lightRow);
+    }
+    require(blueCounts[0] == 0 && blueCounts[1] > 0 && blueCounts[2] > blueCounts[1] &&
+                blueCounts[3] > blueCounts[2] && blueCounts[4] > 0 && blueCounts[5] > 0,
+            "segmented and continuous rings visibly represent their progress");
+    examples.save(directory + "/ring-examples.png");
+    lightExamples.save(directory + "/ring-examples-light-150.png");
+    transparentExamples.save(directory + "/ring-examples-transparent-150.png");
+    click(all, task.id);
+    require(stored(task.id).done && all->feedbackFrame(task.id).has_value(), "task saves before ring animation");
+    pause(70);
+    auto frame = all->feedbackFrame(task.id);
+    require(frame && frame->fraction > 0 && frame->fraction < 1 && frame->tick == 0,
+            "task ring has an intermediate fill before the checkmark");
+    all->viewport()->grab().save(directory + "/ring-task-filling.png");
+    pause(260);
+    click(all, task.id);
+    pause(60);
+    frame = all->feedbackFrame(task.id);
+    require(!stored(task.id).done && frame && frame->fraction > 0 && frame->fraction < 1,
+            "undoing a task reverses the ring");
+    pause(260);
+    click(all, quota.id);
+    require(stored(quota.id).progress == 1 && !stored(quota.id).done, "plan ring click records exactly once");
+    pause(60);
+    frame = all->feedbackFrame(quota.id);
+    require(frame && frame->fraction > 0 && frame->fraction < 1.0 / 3 && frame->tick == 0,
+            "partial plan fills a segment without a completion check");
+    const qreal partial = frame->fraction;
+    click(all, quota.id);
+    frame = all->feedbackFrame(quota.id);
+    require(stored(quota.id).progress == 2 && frame && qAbs(frame->fraction - partial) < .12,
+            "rapid progress continues from the currently displayed fill");
+    pause(330);
+    auto toast = manager->findChild<QWidget *>("planFeedbackToast");
+    require(!toast || !toast->isVisible(), "visible rows do not show routine text popups");
+    click(all, quota.id);
+    pause(220);
+    frame = all->feedbackFrame(quota.id);
+    require(stored(quota.id).done && frame && frame->fraction == 1 && frame->tick > 0 && frame->tick < 1,
+            "completed plan fills the ring before drawing the checkmark");
+    require(!all->feedbackFrame(task.id), "reordering never transfers animation to another item");
+    pause(110);
+    manager->grab().save(directory + "/rings-manager.png");
+    click(all, quota.id);
+    pause(60);
+    require(stored(quota.id).progress == 0 && !stored(quota.id).done && all->feedbackFrame(quota.id)->fraction > 0,
+            "completed plan reset empties its ring gradually");
+    pause(270);
+    // Historical calendar progress must use the clicked day, rather than today's bucket.
+    const QDate historical = today.addDays(-7);
+    setDate(historical);
+    click(dayItems, quota.id);
+    require(stored(quota.id, historical).progress == 1 && stored(quota.id).progress == 0 &&
+                dayItems->feedbackFrame(quota.id).has_value(), "day list animates the correct historical occurrence");
+    pause(330);
+    setDate(today);
+    // Keyboard Space and preview keep their existing semantics.
+    all->setCurrentItem(rowFor(all, samples[0]));
+    QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+    QApplication::sendEvent(all, &space);
+    QKeyEvent held(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, " ", true);
+    QApplication::sendEvent(all, &held);
+    require(stored(samples[0]).done && all->feedbackFrame(samples[0]).has_value(),
+            "keyboard completion animates once, including held Space");
+    pause(330);
+    all->setPreviewOnly(true);
+    click(all, quota.id);
+    require(stored(quota.id).progress == 0 && !all->feedbackFrame(quota.id), "settings preview never counts or animates");
+    all->setPreviewOnly(false);
+    bool failed = false;
+    try {
+        complete(quota.id, today.addDays(-30), all);
+    } catch (const std::exception &) {
+        failed = true;
+    }
+    require(failed && stored(quota.id).progress == 0 && !all->feedbackFrame(quota.id),
+            "a rejected record has no success animation");
+    // Last visible completion can disappear entirely; keep a short, non-interactive result in the window.
+    settings.setValue("showCompleted", false);
+    applyPreferences();
+    click(tasks, task.id);
+    auto hiddenToast = floating->findChild<QWidget *>("planFeedbackToast");
+    require(stored(task.id).done && !rowFor(tasks, task.id) && hiddenToast && hiddenToast->isVisible() &&
+                hiddenToast->accessibleName().contains("已完成") &&
+                hiddenToast->testAttribute(Qt::WA_TransparentForMouseEvents), "hidden completion retains clear feedback");
+    pause(160);
+    floating->grab().save(directory + "/ring-hidden-result.png");
+    pause(1100);
+    require(!hiddenToast->isVisible(), "result hint dismisses automatically");
+    settings.setValue("showCompleted", oldShow);
+    settings.setValue("planRows", oldRows);
+    applyPreferences();
+    store.backup(directory + "/ring-demo.json");
+    store.clearItems();
+    selected = 0;
+    dirty = false;
+    refresh();
+}

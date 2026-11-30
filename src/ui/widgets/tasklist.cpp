@@ -3,6 +3,78 @@
 #include <QtWidgets>
 
 namespace {
+// Attached to the window rather than a row, so the result survives sorting, filtering and hidden completed rows.
+class PlanFeedbackToast : public QWidget {
+    QString message;
+    QFont messageFont;
+    QVariantAnimation fade;
+    qreal opacity = 0;
+    void place() {
+        const qreal scale = widgetScale(parentWidget());
+        QFont text = parentWidget()->font();
+        text.setPixelSize(qRound(12 * scale));
+        messageFont = text;
+        setFont(text);
+        const int width = qMin(parentWidget()->width() - qRound(24 * scale),
+                               QFontMetrics(text).horizontalAdvance(message) + qRound(28 * scale));
+        resize(qMax(1, width), qRound(32 * scale));
+        move((parentWidget()->width() - width) / 2,
+             qMax(0, parentWidget()->height() - qRound(86 * scale)));
+    }
+  public:
+    explicit PlanFeedbackToast(QWidget *window) : QWidget(window), fade(this) {
+        setObjectName("planFeedbackToast");
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFocusPolicy(Qt::NoFocus);
+        window->installEventFilter(this);
+        fade.setDuration(1200);
+        fade.setStartValue(0.0);
+        fade.setEndValue(1.0);
+        connect(&fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+            const qreal t = value.toReal();
+            opacity = t < .1 ? t / .1 : t > .75 ? (1 - t) / .25 : 1;
+            update();
+        });
+        connect(&fade, &QVariantAnimation::finished, this, &QWidget::hide);
+        hide();
+    }
+    void announce(const QString &text) {
+        fade.stop();
+        message = text;
+        setAccessibleName(text);
+        setToolTip(text);
+        place();
+        opacity = 0;
+        show();
+        raise();
+        fade.start();
+        QAccessibleEvent alert(this, QAccessible::Alert);
+        QAccessible::updateAccessibility(&alert);
+    }
+    void dismiss() {
+        fade.stop();
+        hide();
+    }
+  protected:
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (event->type() == QEvent::Resize)
+            place();
+        return false;
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setFont(messageFont);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setOpacity(opacity);
+        const qreal scale = widgetScale(parentWidget());
+        p.setBrush(floatingTone(parentWidget(), theme::color("surface"), "surfaceOpacity"));
+        p.setPen(QPen(floatingTone(parentWidget(), theme::color("line-strong"), "foregroundOpacity"), scale));
+        p.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 8 * scale, 8 * scale);
+        p.setPen(floatingTone(parentWidget(), theme::color("ink"), "foregroundOpacity"));
+        p.drawText(rect().adjusted(qRound(12 * scale), 0, -qRound(12 * scale), 0), Qt::AlignCenter,
+                   QFontMetrics(messageFont).elidedText(message, Qt::ElideRight, width() - qRound(24 * scale)));
+    }
+};
 // Stacked floating lists keep a hidden scrollbar's width free so their check columns line up.
 int checkInset(const QWidget *widget) {
     auto list = qobject_cast<const QAbstractScrollArea *>(widget);
@@ -54,17 +126,42 @@ class RowDelegate : public QStyledItemDelegate {
             p->drawRoundedRect(r, 6, 6);
         }
         bool plan = idx.data(Qt::UserRole + 2).toBool(), done = idx.data(Qt::UserRole + 3).toBool();
+        const auto list = dynamic_cast<const TaskList *>(opt.widget);
+        const auto feedback = list ? list->feedbackFrame(idx.data(Qt::UserRole).toLongLong())
+                                   : std::optional<TaskList::FeedbackFrame>();
         const QRectF check(r.left() + 6, r.center().y() - 9, 18, 18);
-        const QColor ring = foregroundColor(opt.widget, theme::color(done ? "accent" : "control-border"));
-        p->setPen(QPen(ring, 1.5));
-        p->setBrush(done ? ring : surfaceColor(opt.widget, theme::color("surface"), "surfaceOpacity"));
-        p->drawEllipse(check.adjusted(.75, .75, -.75, -.75));
-        if (done) {
+        const int goal = plan ? qMax(1, idx.data(Qt::UserRole + 9).toInt()) : 1;
+        const qreal fraction = feedback ? feedback->fraction : plan
+            ? qBound(0.0, idx.data(Qt::UserRole + 8).toDouble() / goal, 1.0) : done ? 1.0 : 0.0;
+        const int segments = goal <= 12 ? goal : 1;
+        const qreal sweep = 360.0 / segments, gap = segments > 1 ? 7.0 : 0.0;
+        const QRectF ring = check.adjusted(1.5, 1.5, -1.5, -1.5);
+        p->setBrush(Qt::NoBrush);
+        for (int segment = 0; segment < segments; ++segment) {
+            const qreal start = 90 - segment * sweep - gap / 2;
+            p->setPen(QPen(foregroundColor(opt.widget, theme::color("control-border")), 3.0,
+                           Qt::SolidLine, Qt::FlatCap));
+            p->drawArc(ring, qRound(start * 16), -qRound((sweep - gap) * 16));
+            const qreal filled = qBound(0.0, fraction * segments - segment, 1.0);
+            if (filled > 0) {
+                p->setPen(QPen(foregroundColor(opt.widget, theme::color("accent")), 3.0,
+                               Qt::SolidLine, Qt::FlatCap));
+                p->drawArc(ring, qRound(start * 16), -qRound((sweep - gap) * filled * 16));
+            }
+        }
+        const qreal tickAmount = feedback ? feedback->tick : done ? 1.0 : 0.0;
+        if (tickAmount > 0) {
             const QPointF centre = check.center();
             const QPointF tick[] = {centre + QPointF(-4, 0), centre + QPointF(-1, 3), centre + QPointF(4, -3)};
-            p->setPen(QPen(foregroundColor(opt.widget, Qt::white), 1.8, Qt::SolidLine, Qt::RoundCap,
+            p->setPen(QPen(foregroundColor(opt.widget, theme::color("accent")), 1.8, Qt::SolidLine, Qt::RoundCap,
                            Qt::RoundJoin));
-            p->drawPolyline(tick, 3);
+            const qreal draw = tickAmount;
+            if (draw > 0) {
+                const qreal first = qMin(1.0, draw / .4), second = qMax(0.0, (draw - .4) / .6);
+                p->drawLine(tick[0], tick[0] + (tick[1] - tick[0]) * first);
+                if (second > 0)
+                    p->drawLine(tick[1], tick[1] + (tick[2] - tick[1]) * second);
+            }
         }
         // Done rows fade the dot only; strikethrough and a lighter tone carry the state at readable contrast.
         const QColor c = foregroundColor(opt.widget, idx.data(Qt::UserRole + 1).value<QColor>());
@@ -118,6 +215,23 @@ QString dateMarker(const QString &iso, const QDate &today, int *urgency) {
 }
 
 TaskList::TaskList(QWidget *parent) : QListWidget(parent) {
+    feedbackTimer = new QTimer(this);
+    feedbackTimer->setInterval(16);
+    connect(feedbackTimer, &QTimer::timeout, this, [this] {
+        QSet<qint64> changed;
+        for (auto it = planFeedbacks.begin(); it != planFeedbacks.end();) {
+            changed.insert(it.key());
+            if (it->clock.elapsed() >= 300)
+                it = planFeedbacks.erase(it);
+            else
+                ++it;
+        }
+        for (int n = 0; n < count(); ++n)
+            if (changed.contains(item(n)->data(Qt::UserRole).toLongLong()))
+                viewport()->update(visualItemRect(item(n)).adjusted(-4, -4, 4, 4));
+        if (planFeedbacks.isEmpty())
+            feedbackTimer->stop();
+    });
     setItemDelegate(new RowDelegate(this));
     setMouseTracking(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -153,6 +267,60 @@ TaskList::TaskList(QWidget *parent) : QListWidget(parent) {
 bool TaskList::inCheck(const QPoint &p) const {
     return p.x() < scaled(this, 30);
 }
+std::optional<TaskList::FeedbackFrame> TaskList::feedbackFrame(qint64 id) const {
+    const auto found = planFeedbacks.constFind(id);
+    if (found == planFeedbacks.cend() || found->clock.elapsed() >= 300)
+        return {};
+    const qreal elapsed = found->clock.elapsed();
+    const qreal t = QEasingCurve(QEasingCurve::OutCubic).valueForProgress(qMin(1.0, elapsed / 180));
+    const qreal fraction = found->fromFraction + (found->toFraction - found->fromFraction) * t;
+    const qreal tick = found->completed
+        ? found->fromTick + (1 - found->fromTick) * qBound(0.0, (elapsed - 180) / 120, 1.0)
+        : found->fromTick * (1 - t);
+    return FeedbackFrame{qBound(0.0, fraction, 1.0), tick};
+}
+void TaskList::showCompletionFeedback(const Item &before, const Item &after) {
+    if (property("previewOnly").toBool() ||
+        (before.progress == after.progress && before.done == after.done))
+        return;
+    const auto current = feedbackFrame(after.id);
+    const bool plan = after.type == "plan";
+    const auto fraction = [plan](const Item &i) {
+        return plan ? qBound(0.0, qreal(i.progress) / qMax(1, i.target), 1.0) : i.done ? 1.0 : 0.0;
+    };
+    FeedbackState state{current ? current->fraction : fraction(before), fraction(after),
+                         current ? current->tick : before.done ? 1.0 : 0.0, after.done, {}};
+    state.clock.start();
+    planFeedbacks.insert(after.id, state);
+    feedbackTimer->start();
+    viewport()->update();
+    auto owner = window();
+    auto toast = dynamic_cast<PlanFeedbackToast *>(owner->findChild<QWidget *>("planFeedbackToast", Qt::FindDirectChildrenOnly));
+    if (toast)
+        toast->dismiss();
+    // A visible row gives feedback in place. Only fall back to text when that row moved out of sight.
+    for (int n = 0; n < count(); ++n)
+        if (item(n)->data(Qt::UserRole).toLongLong() == after.id && isVisibleTo(owner) &&
+            visualItemRect(item(n)).intersects(viewport()->rect()))
+            return;
+    QString result;
+    if (!plan)
+        result = after.done ? "已完成" : "已取消完成";
+    else if (before.done && !after.done)
+        result = QString("已重置 · %1/%2").arg(after.progress).arg(after.target);
+    else if (!after.done)
+        result = QString("已记录 · %1/%2").arg(after.progress).arg(after.target);
+    else {
+        const auto kind = after.rule.value("kind").toString();
+        result = kind == "quota" ? "本周期已完成" : kind == "total" ? "目标已达成" : "本次已完成";
+        result += QString(" · %1/%2").arg(after.progress).arg(after.target);
+    }
+    if (!toast)
+        toast = new PlanFeedbackToast(owner);
+    const QString name = QFontMetrics(toast->font()).elidedText(after.title, Qt::ElideRight,
+                                                               qRound(120 * widgetScale(owner)));
+    toast->announce(name + " · " + result);
+}
 void TaskList::fill(const QList<Item> &items, bool headings) {
     QSignalBlocker block(this);
     // Refilling keeps the keyboard position: the same item, or the nearest item row if it has gone.
@@ -184,6 +352,8 @@ void TaskList::fill(const QList<Item> &items, bool headings) {
         row->setData(Qt::UserRole + 3, i.done);
         row->setData(Qt::UserRole + 5, i.pinned);
         row->setData(Qt::UserRole + 7, reschedulable(i));
+        row->setData(Qt::UserRole + 8, i.progress);
+        row->setData(Qt::UserRole + 9, i.target);
         bool dates = !property("showDates").isValid() || property("showDates").toBool();
         bool times = !property("showTimes").isValid() || property("showTimes").toBool();
         bool counts = !property("showProgress").isValid() || property("showProgress").toBool();
