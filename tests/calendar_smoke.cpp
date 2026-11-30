@@ -1,4 +1,5 @@
 #include "app/controller.h"
+#include "wheelevent.h"
 
 // Calendar navigation (#20) and expansion (#3). Runs last, after floatingSmokeTest; it replaces the items.
 void Controller::calendarSmokeTest(const QString &directory) {
@@ -6,7 +7,18 @@ void Controller::calendarSmokeTest(const QString &directory) {
         if (!ok)
             throw std::runtime_error(label.toStdString());
     };
-    const auto settle = [] {
+    const auto settle = [this] {
+        if (floatingExpansionActive) {
+            QEventLoop loop;
+            QTimer timeout;
+            timeout.setSingleShot(true);
+            QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+            QObject::connect(floatingExpansion, &QVariantAnimation::finished, &loop, &QEventLoop::quit);
+            timeout.start(2000);
+            loop.exec();
+            if (floatingExpansionActive)
+                throw std::runtime_error("floating expansion did not finish");
+        }
         for (int pass = 0; pass < 4; ++pass)
             QApplication::processEvents();
     };
@@ -176,6 +188,126 @@ void Controller::calendarSmokeTest(const QString &directory) {
     require(expandedInk > compactInk + 40,
             QString("expanded cells name their items (%1 against %2)").arg(expandedInk).arg(compactInk));
     floating->grab().save(directory + "/calendar-floating-expanded.png");
+    // #24: actual wheel delivery, not direct callback calls, drives the same transition as the strip.
+    const auto wheel = [&](int angle, QPoint pixels = QPoint(), Qt::ScrollPhase phase = Qt::NoScrollPhase,
+                           Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        auto grid = floatCal->findChild<QAbstractItemView *>();
+        const QPoint at = grid->visualRect(grid->model()->index(2, 2)).center();
+        sendWheel(grid->viewport(), at, angle, pixels, phase, modifiers);
+    };
+    const auto pause = [](int milliseconds) {
+        QEventLoop loop;
+        QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    const QDate wheelMonth(floatCal->yearShown(), floatCal->monthShown(), 1), wheelDate = day;
+    wheel(120, {}, Qt::ScrollBegin);
+    require(floatingExpansionActive && !floatCal->expanded, "upward wheel begins collapse");
+    pause(60);
+    require(floating->height() > 480 && floating->height() < 720 && floating->width() == 420 &&
+                qAbs(floatingScale - compactScale) < .01,
+            "animation has an intermediate frame with stable width and type size");
+    const int reversingHeight = floating->height();
+    wheel(-120);
+    require(floatingExpansionActive && floatCal->expanded && floatingExpansionFrom.height() == reversingHeight,
+            "opposite wheel smoothly reverses from the current geometry");
+    settle();
+    wheel(0, {}, Qt::ScrollEnd);
+    wheel(120, {}, Qt::ScrollBegin);
+    settle();
+    require(floating->height() == 480, "upward wheel ends at compact height");
+    wheel(0, {}, Qt::ScrollEnd);
+    wheel(-15, {}, Qt::ScrollBegin);
+    require(!floatCal->expanded && !floatingExpansionActive, "partial notch waits for threshold");
+    for (int n = 0; n < 7; ++n)
+        wheel(-15);
+    require(floatCal->expanded && floatingExpansionActive, "small angle steps accumulate to one notch");
+    settle();
+    auto wheelPage = floating->findChild<QScrollArea *>("floatingCalendarScroll")->verticalScrollBar();
+    const int pageBeforeTail = wheelPage->value();
+    wheel(-120);
+    require(wheelPage->value() == pageBeforeTail && floating->height() == 720,
+            "same-gesture tail neither scrolls the page nor expands again");
+    wheel(0, {}, Qt::ScrollEnd);
+    wheel(0, QPoint(0, 24), Qt::ScrollBegin);
+    require(floatCal->expanded && !floatingExpansionActive, "touchpad waits below 48 pixels");
+    wheel(0, QPoint(0, 24), Qt::ScrollUpdate);
+    settle();
+    require(!floatCal->expanded && floating->height() == 480, "touchpad threshold collapses");
+    wheel(0, {}, Qt::ScrollEnd);
+    wheel(-120, {}, Qt::ScrollBegin, Qt::ControlModifier);
+    require(!floatCal->expanded, "modified wheel never expands");
+    wheel(0, QPoint(60, -10), Qt::ScrollBegin);
+    require(!floatCal->expanded, "horizontal-dominant wheel never expands");
+    wheel(-60, {}, Qt::ScrollBegin);
+    wheel(0, {}, Qt::ScrollBegin);
+    wheel(-60, {}, Qt::ScrollUpdate);
+    require(!floatCal->expanded, "a movement-free gesture begin resets the previous partial input");
+    wheel(-60, {}, Qt::ScrollBegin);
+    pause(200);
+    wheel(-60);
+    require(!floatCal->expanded, "idle timeout resets partial input");
+    wheel(-60);
+    require(floatingExpansionActive, "fresh partial input can complete the threshold");
+    switchButton->click();
+    require(!calendarView && !floatingExpansionActive && !floatCal->expanded && floating->height() == 480 &&
+                settings.value("floatingCalendarExpanded").toBool(),
+            "leaving during animation restores lists immediately and keeps the preference");
+    switchButton->click();
+    settle();
+    require(floatCal->expanded && floating->height() == 720 && day == wheelDate &&
+                QDate(floatCal->yearShown(), floatCal->monthShown(), 1) == wheelMonth,
+            "wheel expansion keeps the month and selected date");
+    wheelPage->setValue(0);
+    wheel(-120, {}, Qt::ScrollBegin);
+    require(!floatingExpansionActive && floatCal->expanded &&
+                (wheelPage->maximum() == 0 || wheelPage->value() > 0),
+            "a fresh downward gesture on an expanded grid scrolls the page");
+    wheel(0, {}, Qt::ScrollEnd);
+    wheel(120, {}, Qt::ScrollBegin);
+    settle();
+    wheelPage->setValue(wheelPage->maximum());
+    const int compactPageEnd = wheelPage->value();
+    wheel(120, {}, Qt::ScrollBegin);
+    require(!floatingExpansionActive && !floatCal->expanded &&
+                (compactPageEnd == 0 || wheelPage->value() < compactPageEnd),
+            "a fresh upward gesture on a compact grid scrolls the page");
+    wheel(0, {}, Qt::ScrollEnd);
+    floatCal->expandButton->click();
+    pause(50);
+    auto dragHandle = floating->findChild<QLabel *>("windowTitle")->parentWidget();
+    const QPoint handleAt(4, 4);
+    QMouseEvent dragPress(QEvent::MouseButtonPress, handleAt, dragHandle->mapToGlobal(handleAt),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(dragHandle, &dragPress);
+    require(!floatingExpansionActive && floating->height() == 720,
+            "pressing the drag handle finishes the transition before dragging");
+    QMouseEvent dragRelease(QEvent::MouseButtonRelease, handleAt, dragHandle->mapToGlobal(handleAt),
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(dragHandle, &dragRelease);
+    floatCal->expandButton->click();
+    pause(50);
+    persistGeometry();
+    require(!floatingExpansionActive && floating->height() == 480 &&
+                !settings.value("floatingGeometryExpanded").toBool(),
+            "saving geometry during animation stores the final compact state");
+    floatCal->expandButton->click();
+    settle();
+    // #23: list view gets its compact geometry and scale back without forgetting the calendar preference.
+    for (int pass = 0; pass < 3; ++pass) {
+        switchButton->click();
+        settle();
+        require(!calendarView && stack->currentIndex() == 0 && !floatCal->expanded &&
+                    floating->size() == QSize(420, 480) && floating->pos() == compactAt &&
+                    qAbs(floatingScale - compactScale) < .01 &&
+                    settings.value("floatingCalendarExpanded").toBool(),
+                "switching to lists restores compact geometry and scale, keeping the calendar preference");
+        switchButton->click();
+        settle();
+        require(calendarView && floatCal->expanded && floating->size() == QSize(420, 720) &&
+                    qAbs(floatingScale - compactScale) < .01,
+                "returning to the calendar restores expansion without accumulating height");
+    }
     for (QSize size : {QSize(390, 340), QSize(390, 1200), QSize(800, 1000)}) {
         floating->resize(size);
         settle();
@@ -232,6 +364,12 @@ void Controller::calendarSmokeTest(const QString &directory) {
     settle();
     require(floating->frameGeometry().bottom() <= screen.bottom() && floating->y() < low.y(),
             "an expanded window stays on screen");
+    switchButton->click();
+    settle();
+    require(floating->height() == 480 && floating->pos() == low && !floatCal->expanded,
+            "switching to lists restores position after screen-limited expansion");
+    switchButton->click();
+    settle();
     floatCal->expandButton->click();
     settle();
     require(floating->pos() == low && floating->height() == 480, "collapsing moves the window back down");
@@ -316,6 +454,7 @@ void Controller::calendarSmokeTest(const QString &directory) {
     }
     // Both windows reopen the way they were left.
     expandCalendar(floatCal, true);
+    settings.setValue("defaultView", "calendar");
     settings.sync();
     {
         Controller reopened(store, settings.fileName(), true);
@@ -328,6 +467,19 @@ void Controller::calendarSmokeTest(const QString &directory) {
                     .arg(reopened.floatCal->minimumHeight())
                     .arg(reopened.floatingScale));
     }
+    settings.setValue("defaultView", "tasks");
+    settings.sync();
+    {
+        Controller reopened(store, settings.fileName(), true);
+        require(!reopened.calendarView && !reopened.floatCal->expanded && reopened.floating->height() == 480 &&
+                    reopened.settings.value("floatingCalendarExpanded").toBool(),
+                "starting in lists stays compact while keeping the calendar expansion preference");
+        reopened.switchButton->click();
+        require(reopened.floatCal->expanded && reopened.floating->height() == 720,
+                "the remembered expansion is applied when entering the calendar");
+    }
+    settings.setValue("defaultView", "calendar");
+    settings.sync();
     // A window too tall for the screen once expanded is fitted to it on start.
     theme::textScale = 2.5;
     {

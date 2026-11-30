@@ -11,6 +11,7 @@ class Window : public QWidget {
     bool customSurface = false;
     qreal backgroundOpacity = 1.0;
     std::function<void()> onResize;
+    std::function<void()> beforeGeometryInteraction;
     void setDragHandle(QWidget *handle);
     std::function<void()> onClose;
     explicit Window(Qt::WindowFlags flags = Qt::Window) : QWidget(nullptr, flags) {}
