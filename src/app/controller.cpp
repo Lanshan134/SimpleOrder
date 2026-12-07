@@ -22,8 +22,8 @@ Controller::Controller(Store &s, const QString &path, bool test, bool separateDa
     applyPreferences();
     calendarView = settings.value("defaultView", "tasks").toString() == "calendar";
     stack->setCurrentIndex(calendarView ? 1 : 0);
-    setGlyph(switchButton, calendarView ? Glyph::List : Glyph::Calendar, calendarView ? "返回任务列表" : "切换到日历");
-    floating->findChild<QLabel *>("windowTitle")->setText(calendarView ? "日历" : "任务");
+    switchButton->setText(calendarView ? "日历" : "任务");
+    switchButton->setAccessibleName(calendarView ? "返回任务列表" : "切换到日历");
     // Before restoring geometry: a remembered floating size already includes the expansion.
     if (calendarView && settings.value("floatingCalendarExpanded", false).toBool()) {
         floatCal->setExpanded(true);
@@ -79,15 +79,7 @@ Controller::Controller(Store &s, const QString &path, bool test, bool separateDa
         tray = new QSystemTrayIcon(qApp->windowIcon(), this);
         tray->setToolTip("简序");
         auto menu = new QMenu;
-        menu->addAction("打开悬浮窗", [this] {
-            floating->show();
-            floating->raise();
-        });
-        menu->addAction("打开管理窗口", [this] {
-            manager->show();
-            manager->raise();
-        });
-        menu->addSeparator();
+        menu->addAction("设置", [this] { settingsDialog(); });
         menu->addAction("退出", [this] {
             if (leaveEditor()) {
                 persistGeometry();
@@ -97,8 +89,9 @@ Controller::Controller(Store &s, const QString &path, bool test, bool separateDa
         tray->setContextMenu(menu);
         connect(tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
             if (r == QSystemTrayIcon::DoubleClick) {
-                floating->show();
-                floating->raise();
+                manager->showNormal();
+                manager->raise();
+                manager->activateWindow();
             }
         });
         tray->show();
@@ -138,6 +131,37 @@ void Controller::guard(const std::function<void()> &fn) {
 void Controller::bindList(TaskList *list) {
     // The floating lists open the independent editor and leave the manager where it is.
     const bool floatingList = list == pins || list == tasks || list == plans || list == floatDay;
+    list->setProperty("inlineRename", floatingList);
+    list->renameItem = [this](qint64 id, const QString &name) {
+        bool saved = false;
+        guard([&] {
+            if (settingsPreview || (id == selected && !leaveEditor()))
+                return;
+            for (auto item : store.all())
+                if (item.id == id) {
+                    item.title = name;
+                    store.save(item);
+                    refresh();
+                    saved = true;
+                    break;
+                }
+        });
+        return saved;
+    };
+    list->removeItem = [this, list](qint64 id) {
+        guard([&] {
+            if (settingsPreview || (id == selected && !leaveEditor()))
+                return;
+            if (QMessageBox::question(list->window(), "删除事项", "确认删除当前事项？此操作无法撤销。") != QMessageBox::Yes)
+                return;
+            store.remove(id);
+            if (id == selected) {
+                selected = 0;
+                dirty = false;
+            }
+            refresh();
+        });
+    };
     list->edit = [this, floatingList](qint64 id) { floatingList ? editFloatingItem(id) : choose(id); };
     list->contextEdit = list->edit;
     list->complete = [this, list](qint64 id) {

@@ -22,6 +22,13 @@ $qmakeArgs = @('-o', (Join-Path $buildDir 'Makefile'), (Join-Path $root 'taskman
 if ($Configuration -eq 'Debug') { $qmakeArgs += 'CONFIG+=app_debug' }
 & $qmake @qmakeArgs
 if ($LASTEXITCODE -ne 0) { throw "qmake failed ($LASTEXITCODE)" }
+# qmake's generated resource rule does not track changes to the ICO itself.
+$iconResource = Join-Path $buildDir 'SimpleOrder_resource_res.o'
+$iconSource = Join-Path $root 'resources/app-icon.ico'
+if ((Test-Path -LiteralPath $iconResource) -and
+    (Get-Item -LiteralPath $iconSource).LastWriteTimeUtc -gt (Get-Item -LiteralPath $iconResource).LastWriteTimeUtc) {
+    Remove-Item -LiteralPath $iconResource
+}
 & $make -C $buildDir -j4
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)" }
 

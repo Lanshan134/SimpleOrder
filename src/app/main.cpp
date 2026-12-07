@@ -51,6 +51,9 @@ int main(int argc, char **argv) {
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
     QApplication app(argc, argv);
+    // The floating Qt::Tool window does not count as a primary window. Closing the
+    // last settings/editor dialog must not quit the app while it or the tray remains.
+    app.setQuitOnLastWindowClosed(false);
     // Month, weekday and day names follow the Chinese interface, not the machine's locale.
     QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
     QtTextTranslator qtText;
@@ -62,7 +65,7 @@ int main(int argc, char **argv) {
     app.setApplicationName("SimpleOrder");
     app.setApplicationDisplayName("简序 · SimpleOrder");
     app.setApplicationVersion("2.0.0");
-    // Every window and the tray use the application icon; 16 and 24 are drawn to their own pixel grid.
+    // Every window and the tray use the approved checkmark icon at the closest available size.
     QIcon icon;
     for (int size : {16, 24, 32, 48, 64, 256})
         icon.addFile(QString(":/theme/app-icon-%1.png").arg(size), QSize(size, size));

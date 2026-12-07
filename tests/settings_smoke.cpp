@@ -10,6 +10,9 @@ bool Controller::settingsSmokeTest(const QString &directory) {
     settingsDialog();
     require(settingsWindow && !settingsWindow->isModal() && settingsPreview,
             "settings are nonmodal with preview gate");
+    require(!manager->findChild<QPushButton *>("newTask")->isEnabled() &&
+                !manager->findChild<QPushButton *>("newPlan")->isEnabled(),
+            "settings preview disables both manager creation entries");
     auto live = settingsWindow.data();
     settingsDialog();
     require(settingsWindow == live, "settings window reused");
@@ -35,7 +38,7 @@ bool Controller::settingsSmokeTest(const QString &directory) {
     pinMore->click();
     require(pinExpand != expanded, "preview allows expansion");
     pinMore->click();
-    auto handle = floating->findChild<QLabel *>("windowTitle");
+    auto handle = floatDate;
     auto start = handle->rect().center();
     auto global = handle->mapToGlobal(start);
     auto position = floating->pos();

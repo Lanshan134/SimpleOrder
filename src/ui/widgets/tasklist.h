@@ -4,6 +4,8 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QElapsedTimer>
+#include <QPointer>
+#include <QLineEdit>
 #include <functional>
 #include <optional>
 
@@ -24,6 +26,9 @@ class TaskList : public QListWidget {
     bool movedPastDrag = false;
     QPoint pressedAt;
     bool inCheck(const QPoint &p) const;
+    QPointer<QLineEdit> nameEditor;
+    void beginRename(QListWidgetItem *row);
+    void finishRename(bool save);
     struct FeedbackState {
         qreal fromFraction, toFraction, fromTick;
         bool completed;
@@ -34,6 +39,8 @@ class TaskList : public QListWidget {
 
   public:
     std::function<void(qint64)> edit, contextEdit, complete, togglePin;
+    std::function<void(qint64)> removeItem;
+    std::function<bool(qint64, const QString &)> renameItem;
     QMenu *createItemMenu(qint64 id);
     explicit TaskList(QWidget *parent = nullptr);
     QSize sizeHint() const override;
@@ -61,6 +68,9 @@ class TaskList : public QListWidget {
     // The first click may already have reordered the rows; the second press must not act on another item.
     void mouseDoubleClickEvent(QMouseEvent *event) override {
         pressedButton = Qt::NoButton;
+        if (property("inlineRename").toBool() && event->button() == Qt::LeftButton && !inCheck(event->pos()) &&
+            !property("previewOnly").toBool())
+            beginRename(itemAt(event->pos()));
         event->accept();
     }
     // Only a left press on an item with a date to move drags it to the calendar.
@@ -77,4 +87,5 @@ class TaskList : public QListWidget {
     void wheelEvent(QWheelEvent *) override;
     void contextMenuEvent(QContextMenuEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
+    bool eventFilter(QObject *, QEvent *) override;
 };

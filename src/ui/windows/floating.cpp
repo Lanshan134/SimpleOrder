@@ -11,7 +11,8 @@ constexpr qreal FULL_CONTENT_WINDOW_WIDTH = 280;
 } // namespace
 
 void Controller::buildFloating() {
-    floating = new Window(Qt::Window | Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint |
+    // Keep the desktop widget out of the taskbar; the manager owns the normal taskbar entry.
+    floating = new Window(Qt::Tool | Qt::WindowCloseButtonHint | Qt::WindowMinimizeButtonHint |
                           Qt::WindowTitleHint);
     floating->setObjectName("floatingWindow");
     floating->setWindowTitle("简序 · 悬浮窗");
@@ -27,21 +28,21 @@ void Controller::buildFloating() {
     auto titleBar = new QWidget;
     auto head = new QHBoxLayout(titleBar);
     head->setContentsMargins(0, 0, 0, 0);
-    auto label = new QLabel("任务");
-    label->setObjectName("windowTitle");
-    head->addWidget(label);
+    switchButton = button("任务", "floatingSwitch");
+    switchButton->setCursor(Qt::PointingHandCursor);
+    switchButton->setAccessibleName("切换到日历");
+    head->addWidget(switchButton);
     floatDate = new QLabel;
     floatDate->setObjectName("floatingDate");
     head->addWidget(floatDate);
     head->addStretch();
     // Icons with tooltips keep the title bar short, so most of it stays free for dragging.
-    switchButton = glyphButton(Glyph::Calendar, "切换到日历", "floatingSwitch");
     auto manage = glyphButton(Glyph::Manager, "打开管理窗口", "openManager");
     auto config = glyphButton(Glyph::Settings, "设置", "floatingSettings");
     auto icons = new QHBoxLayout;
     icons->setSpacing(2);
     head->addLayout(icons);
-    for (auto b : {switchButton, manage, config})
+    for (auto b : {manage, config})
         icons->addWidget(b);
     outer->addWidget(titleBar);
     floating->setDragHandle(titleBar);
@@ -135,7 +136,7 @@ void Controller::buildFloating() {
     }));
     stack->addWidget(calendarPage);
 
-    connect(switchButton, &QPushButton::clicked, this, [this, label] {
+    connect(switchButton, &QPushButton::clicked, this, [this] {
         finishFloatingExpansion();
         floatingWheelClock.invalidate();
         calendarView = !calendarView;
@@ -144,8 +145,8 @@ void Controller::buildFloating() {
         const bool expanded = calendarView && settings.value("floatingCalendarExpanded", false).toBool();
         if (floatCal->expanded != expanded)
             expandCalendar(floatCal, expanded, false);
-        label->setText(calendarView ? "日历" : "任务");
-        setGlyph(switchButton, calendarView ? Glyph::List : Glyph::Calendar, calendarView ? "返回任务列表" : "切换到日历");
+        switchButton->setText(calendarView ? "日历" : "任务");
+        switchButton->setAccessibleName(calendarView ? "返回任务列表" : "切换到日历");
     });
     connect(manage, &QPushButton::clicked, this, [this] {
         manager->show();
@@ -429,7 +430,7 @@ void Controller::applyFloatingAppearance() {
     }
     if (auto grip = floating->findChild<QSizeGrip *>())
         grip->setVisible(settings.value("frameless", true).toBool());
-    for (auto area : {floating->findChild<QLabel *>("windowTitle")->parentWidget(), static_cast<QWidget *>(stack)})
+    for (auto area : {switchButton->parentWidget(), static_cast<QWidget *>(stack)})
         area->setGraphicsEffect(halo ? haloEffect(floating, area) : nullptr);
     if (visible)
         floating->show();
