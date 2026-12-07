@@ -25,7 +25,7 @@ Controller::Controller(Store &s, const QString &path, bool test, bool separateDa
     setGlyph(switchButton, calendarView ? Glyph::List : Glyph::Calendar, calendarView ? "返回任务列表" : "切换到日历");
     floating->findChild<QLabel *>("windowTitle")->setText(calendarView ? "日历" : "任务");
     // Before restoring geometry: a remembered floating size already includes the expansion.
-    if (settings.value("floatingCalendarExpanded", false).toBool()) {
+    if (calendarView && settings.value("floatingCalendarExpanded", false).toBool()) {
         floatCal->setExpanded(true);
         floating->resize(floating->width(), floating->height() * 3 / 2);
     }
@@ -33,7 +33,13 @@ Controller::Controller(Store &s, const QString &path, bool test, bool separateDa
         expandCalendar(cal, true);
     if (!testing) {
         if (settings.value("rememberGeometry", true).toBool()) {
-            floating->restoreGeometry(settings.value("floatingGeometry").toByteArray());
+            if (floating->restoreGeometry(settings.value("floatingGeometry").toByteArray())) {
+                // Saved geometry may belong to the other page. Older versions always expanded both pages.
+                const bool wasExpanded = settings.value(
+                    "floatingGeometryExpanded", settings.value("floatingCalendarExpanded", false)).toBool();
+                if (wasExpanded != floatCal->expanded)
+                    floating->resize(floating->width(), qRound(floating->height() * (wasExpanded ? 2.0 / 3 : 1.5)));
+            }
             manager->restoreGeometry(settings.value("managerGeometry").toByteArray());
         }
         for (auto w : {floating, manager}) {
@@ -49,8 +55,8 @@ Controller::Controller(Store &s, const QString &path, bool test, bool separateDa
     // An expanded floating calendar takes its expanded height in a window that fits the screen.
     if (floatCal->expanded) {
         floatingShift = fitFloating();
-        scaleFloating(true);
     }
+    scaleFloating(true);
     auto retentionTimer = new QTimer(this);
     retentionTimer->setInterval(60000);
     connect(retentionTimer, &QTimer::timeout, this, [this] {
@@ -112,8 +118,10 @@ Controller::~Controller() {
     delete manager;
 }
 void Controller::persistGeometry() {
+    finishFloatingExpansion();
     if (settings.value("rememberGeometry", true).toBool()) {
         settings.setValue("floatingGeometry", floating->saveGeometry());
+        settings.setValue("floatingGeometryExpanded", floatCal->expanded);
         settings.setValue("managerGeometry", manager->saveGeometry());
     }
     settings.sync();
@@ -133,7 +141,7 @@ void Controller::bindList(TaskList *list) {
     list->edit = [this, floatingList](qint64 id) { floatingList ? editFloatingItem(id) : choose(id); };
     list->contextEdit = list->edit;
     list->complete = [this, list](qint64 id) {
-        guard([&] { complete(id, list == dayItems || list == floatDay ? day : QDate::currentDate()); });
+        guard([&] { complete(id, list == dayItems || list == floatDay ? day : QDate::currentDate(), list); });
     };
     list->togglePin = [this](qint64 id) {
         guard([&] {
@@ -300,12 +308,13 @@ void Controller::setDate(QDate d) {
     fillEditor();
     updateLists();
 }
-void Controller::complete(qint64 id, QDate occurrence) {
+void Controller::complete(qint64 id, QDate occurrence, TaskList *source) {
     if (settingsPreview)
         return;
     // Completing never touches the draft, not even its own item's: the hidden completion fields follow below.
     for (auto i : items)
         if (i.id == id) {
+            const Item before = planState(i, occurrence.isValid() ? occurrence : QDate::currentDate());
             if (i.type == "plan" && !i.rule.isEmpty()) {
                 i = recordPlan(i, occurrence.isValid() ? occurrence : QDate::currentDate());
             } else if (i.type == "plan") {
@@ -326,6 +335,8 @@ void Controller::complete(qint64 id, QDate occurrence) {
                 progress->setValue(i.progress);
             }
             refresh();
+            if (source)
+                source->showCompletionFeedback(before, i);
             return;
         }
 }

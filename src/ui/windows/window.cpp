@@ -13,6 +13,8 @@ bool Window::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) {
         auto mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::LeftButton) {
+            if (beforeGeometryInteraction)
+                beforeGeometryInteraction();
             dragging = true;
             dragOffset = mouse->globalPos() - frameGeometry().topLeft();
             return true;

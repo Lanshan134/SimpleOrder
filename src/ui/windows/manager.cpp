@@ -312,28 +312,48 @@ void Controller::scaleManager() {
     reloadCategories();
     arrangeFieldButtons(manager);
 }
-void Controller::expandCalendar(Calendar *calendar, bool expanded) {
+void Controller::expandCalendar(Calendar *calendar, bool expanded, bool remember) {
+    const bool wasExpanded = calendar->expanded;
     calendar->setExpanded(expanded);
-    settings.setValue(calendar == cal ? "managerCalendarExpanded" : "floatingCalendarExpanded", expanded);
+    if (remember)
+        settings.setValue(calendar == cal ? "managerCalendarExpanded" : "floatingCalendarExpanded", expanded);
     if (calendar == cal) {
         // The cells now name the items, so the day list gives its height to the calendar.
         // The editor is a column of its own and keeps its size and draft.
         dayItems->setMaximumHeight(expanded ? scaled(manager, 2 * ROW_HEIGHT) : QWIDGETSIZE_MAX);
         return;
     }
-    // The floating window grows downward at its width and scale: scaleFloating takes the added area back out.
-    // Collapsing returns to the height it had, even if the screen cut the expansion short.
-    if (expanded) {
-        floatingCompactHeight = floating->height();
-        floating->resize(floating->width(), qRound(floating->height() * 1.5));
-        floatingShift = fitFloating();
-    } else {
-        floating->resize(floating->width(),
-                         floatingCompactHeight ? floatingCompactHeight : qRound(floating->height() / 1.5));
-        floating->move(floating->x(), floating->y() + floatingShift);
-        floatingShift = floatingCompactHeight = 0;
+    if (wasExpanded == expanded)
+        return;
+    const bool reversing = floatingExpansionActive;
+    floatingExpansion->stop();
+    // Keep one compact anchor through reversals; a completed expansion may subsequently be moved by the user.
+    if (!reversing) {
+        floatingCompactPosition = floating->pos() + QPoint(0, wasExpanded ? floatingShift : 0);
+        if (!floatingCompactHeight)
+            floatingCompactHeight = wasExpanded ? qRound(floating->height() / 1.5) : floating->height();
     }
-    scaleFloating(true);
+    floatingExpansionFrom = floating->geometry();
+    floatingExpansionTo = QRect(floatingCompactPosition, QSize(floating->width(), floatingCompactHeight));
+    if (expanded) {
+        const QRect screen = floating->screen()->availableGeometry();
+        const int frame = floating->frameGeometry().height() - floating->height();
+        const int height = qMin(qRound(floatingCompactHeight * 1.5), screen.height() - frame);
+        floatingExpansionTo.setHeight(height);
+        const int extra = qMax(0, floatingExpansionTo.bottom() + frame - screen.bottom());
+        floatingShift = qMin(extra, qMax(0, floatingCompactPosition.y() - screen.top()));
+        floatingExpansionTo.translate(0, -floatingShift);
+    }
+    floatingMinimumFrom = floatCal->minimumHeight();
+    floatingMinimumTo = qRound((expanded ? 440 : 250) * floatingScale);
+    floatingExpansionActive = true;
+    if (remember && floating->isVisible()) {
+        floatingExpansion->setCurrentTime(0);
+        floatingExpansion->start();
+    } else {
+        finishFloatingExpansion();
+        scaleFloating(true);
+    }
 }
 // Keeps the floating window on its screen: no taller than it, then moved up. Returns how far it moved.
 int Controller::fitFloating() {

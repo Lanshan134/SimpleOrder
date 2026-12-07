@@ -118,6 +118,8 @@ bool Controller::smokeTest(const QString &dir) {
             model.setData(index, QColor("#6b97c6"), Qt::UserRole + 1);
             model.setData(index, plan, Qt::UserRole + 2);
             model.setData(index, checked, Qt::UserRole + 3);
+            model.setData(index, checked ? 1 : 0, Qt::UserRole + 8);
+            model.setData(index, 1, Qt::UserRole + 9);
             QImage image(300, 30, QImage::Format_ARGB32);
             image.fill(Qt::white);
             QStyleOptionViewItem option;
@@ -132,6 +134,8 @@ bool Controller::smokeTest(const QString &dir) {
             // The round check sits at the left of the row, centred on (17, 14).
             for (int y = 9; y < 19; ++y)
                 for (int x = 12; x < 22; ++x) {
+                    if ((x - 17) * (x - 17) + (y - 14) * (y - 14) > 20)
+                        continue;
                     auto c = image.pixelColor(x, y);
                     if (c.red() < 245 || c.green() < 245 || c.blue() < 245)
                         ++colored;
@@ -139,7 +143,7 @@ bool Controller::smokeTest(const QString &dir) {
                         ++white;
                 }
             require(checked ? (colored > 0 && white > 0) : colored == 0,
-                    "empty unchecked box and checked tick rendering");
+                    "hollow progress ring and central completion check rendering");
             image.save(
                 dir +
                 QString("/checkbox-%1-%2.png").arg(plan ? "plan" : "task").arg(checked ? "done" : "pending"));
@@ -479,6 +483,7 @@ bool Controller::smokeTest(const QString &dir) {
     categoryTagSmokeTest(dir);
     require(settingsSmokeTest(dir), "classified settings regression");
     interactionSmokeTest(dir);
+    planFeedbackSmokeTest(dir);
     floatingSmokeTest(dir);
     scrollbarSmokeTest(dir);
     editorLayoutSmokeTest(dir);

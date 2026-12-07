@@ -109,6 +109,7 @@ void Controller::buildFloating() {
     calendarLayout->setSizeConstraint(QLayout::SetMinAndMaxSize);
     floatCal = new Calendar;
     floatCal->wheelChangesMonth = false;
+    floatCal->wheelExpansion = [this](QWheelEvent *event) { return floatingCalendarWheel(event); };
     calendarLayout->addWidget(floatCal, 1);
     floatDay = new TaskList;
     floatDay->setObjectName("floatingDay");
@@ -135,8 +136,14 @@ void Controller::buildFloating() {
     stack->addWidget(calendarPage);
 
     connect(switchButton, &QPushButton::clicked, this, [this, label] {
+        finishFloatingExpansion();
+        floatingWheelClock.invalidate();
         calendarView = !calendarView;
         stack->setCurrentIndex(calendarView ? 1 : 0);
+        // Only the calendar page borrows extra height. Keep its expansion preference while browsing lists.
+        const bool expanded = calendarView && settings.value("floatingCalendarExpanded", false).toBool();
+        if (floatCal->expanded != expanded)
+            expandCalendar(floatCal, expanded, false);
         label->setText(calendarView ? "日历" : "任务");
         setGlyph(switchButton, calendarView ? Glyph::List : Glyph::Calendar, calendarView ? "返回任务列表" : "切换到日历");
     });
@@ -161,6 +168,29 @@ void Controller::buildFloating() {
     tasks->setFocus();
 }
 void Controller::setupFloatingScaling() {
+    floatingExpansion = new QVariantAnimation(this);
+    floatingExpansion->setDuration(200);
+    floatingExpansion->setEasingCurve(QEasingCurve::OutCubic);
+    floatingExpansion->setStartValue(0.0);
+    floatingExpansion->setEndValue(1.0);
+    connect(floatingExpansion, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        if (!floatingExpansionActive)
+            return;
+        const qreal t = value.toReal();
+        const auto between = [t](int a, int b) { return qRound(a + (b - a) * t); };
+        floatingExpansionFrame = true;
+        floatCal->setMinimumHeight(between(floatingMinimumFrom, floatingMinimumTo));
+        floating->setGeometry(QRect(between(floatingExpansionFrom.x(), floatingExpansionTo.x()),
+                                    between(floatingExpansionFrom.y(), floatingExpansionTo.y()),
+                                    floatingExpansionTo.width(),
+                                    between(floatingExpansionFrom.height(), floatingExpansionTo.height())));
+        floatingExpansionFrame = false;
+    });
+    connect(floatingExpansion, &QVariantAnimation::finished, this, [this] { finishFloatingExpansion(); });
+    floating->beforeGeometryInteraction = [this] { finishFloatingExpansion(); };
+    floating->installEventFilter(this);
+    if (auto grip = floating->findChild<QSizeGrip *>())
+        grip->installEventFilter(this);
     // Text size is folded into the floating factor, so start from the unscaled sheet.
     floatingBaseStyle = theme::baseStyle;
     floatingBaseStyle.replace(QRegularExpression("([0-9]+)tx"), "\\1px");
@@ -173,6 +203,13 @@ void Controller::setupFloatingScaling() {
     rescale->setInterval(40);
     connect(rescale, &QTimer::timeout, this, [this] { scaleFloating(); });
     floating->onResize = [this, rescale] {
+        if (floatingExpansionActive) {
+            if (floatingExpansionFrame)
+                return;
+            const QSize requested = floating->size();
+            finishFloatingExpansion();
+            floating->resize(requested);
+        }
         if (testing)
             scaleFloating();
         else
@@ -181,7 +218,7 @@ void Controller::setupFloatingScaling() {
     scaleFloating();
 }
 void Controller::scaleFloating(bool force) {
-    if (scalingFloating)
+    if (scalingFloating || floatingExpansionActive)
         return;
     // The area-derived factor responds to either resize axis and applies uniformly
     // to text and geometry. Always scale from the original metrics, never cumulatively.
@@ -308,6 +345,57 @@ void Controller::scaleFloating(bool force) {
     tasks->snapToRows();
     floating->update();
     scalingFloating = false;
+}
+bool Controller::floatingCalendarWheel(QWheelEvent *event) {
+    const QPoint delta = event->pixelDelta().isNull() ? event->angleDelta() : event->pixelDelta();
+    if (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier) ||
+        qAbs(delta.x()) > qAbs(delta.y())) {
+        floatingWheelClock.invalidate();
+        return false;
+    }
+    if (event->phase() == Qt::ScrollEnd) {
+        const bool consumed = floatingWheelClock.isValid() && floatingWheelConsumed;
+        floatingWheelClock.invalidate();
+        return consumed;
+    }
+    // Touchpads can announce a new gesture before sending any movement.
+    if (event->phase() == Qt::ScrollBegin)
+        floatingWheelClock.invalidate();
+    if (!delta.y())
+        return false;
+    const int direction = delta.y() < 0 ? -1 : 1;
+    const bool pixels = !event->pixelDelta().isNull();
+    if (event->phase() == Qt::ScrollBegin || !floatingWheelClock.isValid() || floatingWheelClock.elapsed() > 180 ||
+        direction != floatingWheelDirection || pixels != floatingWheelPixels) {
+        floatingWheelDistance = 0;
+        floatingWheelConsumed = false;
+    }
+    floatingWheelClock.start();
+    floatingWheelDirection = direction;
+    floatingWheelPixels = pixels;
+    if (floatingWheelConsumed)
+        return true;
+    const bool expand = direction < 0;
+    if (floatCal->expanded == expand)
+        return floatingExpansionActive;
+    floatingWheelDistance += qAbs(delta.y());
+    if (floatingWheelDistance >= (pixels ? 48 : 120)) {
+        floatingWheelConsumed = true;
+        expandCalendar(floatCal, expand);
+    }
+    return true;
+}
+void Controller::finishFloatingExpansion() {
+    if (!floatingExpansionActive)
+        return;
+    floatingExpansion->stop();
+    floatingExpansionFrame = true;
+    floatCal->setMinimumHeight(floatingMinimumTo);
+    floating->setGeometry(floatingExpansionTo);
+    floatingExpansionFrame = false;
+    floatingExpansionActive = false;
+    if (!floatCal->expanded)
+        floatingShift = floatingCompactHeight = 0;
 }
 // The day list is as tall as its items, from one row (also its empty state) to four; more of them scroll.
 void Controller::fitDayList() {

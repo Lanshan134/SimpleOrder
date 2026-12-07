@@ -39,7 +39,18 @@ class Controller : public QObject {
     void openEditor();
     void closeEditor();
     void scaleManager();
-    void expandCalendar(Calendar *, bool);
+    void expandCalendar(Calendar *, bool, bool remember = true);
+    void finishFloatingExpansion();
+    bool floatingCalendarWheel(QWheelEvent *);
+    QVariantAnimation *floatingExpansion = nullptr;
+    QRect floatingExpansionFrom, floatingExpansionTo;
+    QPoint floatingCompactPosition;
+    int floatingMinimumFrom = 0, floatingMinimumTo = 0;
+    bool floatingExpansionActive = false, floatingExpansionFrame = false;
+    QElapsedTimer floatingWheelClock;
+    qreal floatingWheelDistance = 0;
+    int floatingWheelDirection = 0;
+    bool floatingWheelPixels = false, floatingWheelConsumed = false;
     // How far expanding moved the floating window up to stay on screen, and its height before;
     // collapsing restores both. They last for the session.
     int floatingShift = 0, floatingCompactHeight = 0;
@@ -93,7 +104,7 @@ class Controller : public QObject {
     void setDate(QDate);
     bool leaveEditor();
     bool saveEditor();
-    void complete(qint64, QDate occurrence = {});
+    void complete(qint64, QDate occurrence = {}, TaskList *source = nullptr);
     void schedule(qint64, QDate);
     bool add(const QString &, QDate = {});
     void settingsDialog();
@@ -107,6 +118,7 @@ class Controller : public QObject {
     void draftSmokeTest(const QString &directory);
     void calendarEditorSmokeTest();
     void interactionSmokeTest(const QString &directory);
+    void planFeedbackSmokeTest(const QString &directory);
     void applyPreferences();
     bool visibleItem(const Item &) const;
     QList<Item> sortedItems(QList<Item>) const;

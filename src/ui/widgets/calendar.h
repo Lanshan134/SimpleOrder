@@ -13,6 +13,8 @@ class Calendar : public QCalendarWidget {
     bool expanded = false;
     // Off where the calendar sits in a scrolling page: the wheel then belongs to that page.
     bool wheelChangesMonth = true;
+    // Optional grid-only gesture handler. Returning true consumes the wheel input.
+    std::function<bool(QWheelEvent *)> wheelExpansion;
     bool mouseDateSelection = false;
     std::function<void(bool)> dateGesture;
     int retentionHours = 48, maxDots = 3;
