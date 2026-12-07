@@ -129,9 +129,62 @@ void Controller::interactionSmokeTest(const QString &dir) {
     const QPoint home = floating->pos();
     floating->move(30000, 30000);
     click(at(tasks, a, body));
-    require(calls == QStringList{"edit"} && !stored(a).done, "a body click edits even if the pointer has moved");
-    require(independentEditor, "a floating body click opens the independent editor, not the manager");
+    require(calls.isEmpty() && !stored(a).done && !itemWindow, "a floating body click has no action");
+    tasks->edit(a);
+    require(independentEditor, "the full edit entry opens the independent editor, not the manager");
     floating->move(home);
+    reset();
+    const auto originalName = stored(a).title;
+    auto beforeRename = Store::json(stored(a));
+    send(view, QEvent::MouseButtonDblClick, at(tasks, a, body), Qt::LeftButton, Qt::LeftButton);
+    auto inlineName = tasks->findChild<QLineEdit *>("inlineItemName");
+    require(inlineName && inlineName->isVisible() && !itemWindow, "double click opens an inline name editor");
+    inlineName->setText("行内改名验证");
+    tasks->grab().save(dir + "/floating-inline-name.png");
+    QKeyEvent renameEnter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QInputMethodEvent namePreedit("ming", {});
+    QApplication::sendEvent(inlineName, &namePreedit);
+    QApplication::sendEvent(inlineName, &renameEnter);
+    require(stored(a).title == originalName && inlineName->isVisible(), "IME candidate Enter does not save the name");
+    QInputMethodEvent nameCommit;
+    QApplication::sendEvent(inlineName, &nameCommit);
+    QApplication::sendEvent(inlineName, &renameEnter);
+    auto afterRename = Store::json(stored(a));
+    require(afterRename.take("title") == "行内改名验证", "Enter saves the inline name");
+    beforeRename.remove("title");
+    require(afterRename == beforeRename, "inline rename changes only the name");
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    send(view, QEvent::MouseButtonDblClick, at(tasks, a, body), Qt::LeftButton, Qt::LeftButton);
+    inlineName = tasks->findChild<QLineEdit *>("inlineItemName");
+    inlineName->setText("不应保存的改名");
+    QKeyEvent renameEscape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(inlineName, &renameEscape);
+    require(stored(a).title == "行内改名验证", "Escape cancels inline rename");
+    tasks->renameItem(a, originalName);
+    const auto deleteId = make("右键删除验证", today);
+    refresh();
+    auto itemMenu = tasks->createItemMenu(deleteId);
+    require(itemMenu->actions().size() == 3 && itemMenu->actions()[0]->text() == "置顶" &&
+                itemMenu->actions()[1]->text() == "编辑事项" && itemMenu->actions()[2]->text() == "删除",
+            "floating menu has pin, full edit and delete in order");
+    itemMenu->setAttribute(Qt::WA_DontShowOnScreen);
+    itemMenu->popup(QPoint(100, 100));
+    QApplication::processEvents();
+    itemMenu->grab().save(dir + "/floating-item-menu.png");
+    itemMenu->hide();
+    QTimer::singleShot(0, this, [] {
+        if (auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::No)->click();
+    });
+    itemMenu->actions()[2]->trigger();
+    require(stored(deleteId).id == deleteId, "cancelled deletion keeps the item");
+    QTimer::singleShot(0, this, [] {
+        if (auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Yes)->click();
+    });
+    itemMenu->actions()[2]->trigger();
+    require(stored(deleteId).id == 0, "confirmed context deletion removes the item");
+    delete itemMenu;
     // D12: in settings preview the circle does nothing.
     reset();
     calls.clear();
@@ -228,13 +281,13 @@ void Controller::interactionSmokeTest(const QString &dir) {
     require(prompts == 0 && selected == a && title->text() == "交互甲 草稿",
             "hidden manager panel keeps its item while the floating calendar browses");
     // D10: after Cancel the list highlight returns to the item being edited.
-    click(at(tasks, b, body));
+    tasks->edit(b);
     require(prompts == 1 && selected == a && tasks->currentItem() &&
                 tasks->currentItem()->data(Qt::UserRole).toLongLong() == a,
             "Cancel returns the highlight to the edited item");
     // D13: settings preview offers no Save that would do nothing.
     settingsDialog();
-    click(at(tasks, b, body));
+    tasks->edit(b);
     settingsWindow->reject();
     QApplication::processEvents();
     require(prompts == 2 && !saveOffered && selected == a, "preview prompt offers only discard or cancel");
@@ -273,7 +326,7 @@ void Controller::interactionSmokeTest(const QString &dir) {
     require(draftKept, "a quick add keeps the independent editor's draft without asking");
     // D9: a press right after a click still drags the window.
     reset();
-    auto handle = floating->findChild<QLabel *>("windowTitle");
+    auto handle = floatDate;
     const QPoint start = handle->rect().center(), before = floating->pos();
     send(handle, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
     send(handle, QEvent::MouseButtonRelease, start, Qt::LeftButton, Qt::NoButton);
@@ -400,15 +453,17 @@ void Controller::interactionSmokeTest(const QString &dir) {
     settings.setValue("textOpacity", 100);
     applyFloatingAppearance();
 
-    // #2: the title bar is three icon buttons that name themselves.
+    // The view title switches pages; only manager/settings remain as icons.
     auto config = floating->findChild<QPushButton *>("floatingSettings");
     auto openManager = floating->findChild<QPushButton *>("openManager");
-    require(config && openManager && switchButton->text().isEmpty() && switchButton->size() == QSize(28, 28) &&
-                switchButton->accessibleName() == "切换到日历" && switchButton->toolTip() == "切换到日历" &&
+    require(config && openManager && switchButton->text() == "任务" && switchButton->icon().isNull() &&
+                switchButton->accessibleName() == "切换到日历" && switchButton->toolTip().isEmpty() &&
+                switchButton->cursor().shape() == Qt::PointingHandCursor &&
                 openManager->accessibleName() == "打开管理窗口" && config->accessibleName() == "设置",
-            "icon title bar with names and tooltips");
+            "clickable view title without tooltip and two named icons");
     switchButton->click();
-    require(calendarView && switchButton->accessibleName() == "返回任务列表", "view switch renames its icon");
+    require(calendarView && switchButton->text() == "日历" && switchButton->accessibleName() == "返回任务列表",
+            "view switch updates its title");
     switchButton->click();
     // Text colour and halo round-trip through settings; the halo applies only below the threshold.
     settingsDialog();
@@ -417,7 +472,7 @@ void Controller::interactionSmokeTest(const QString &dir) {
     auto opacity = settingsWindow->findChild<QSlider *>("setting_opacity");
     require(tone && halo && halo->isChecked() && tone->currentData() == "dark", "legibility settings default");
     auto haloOn = [&] {
-        return floating->findChild<QLabel *>("windowTitle")->parentWidget()->graphicsEffect() && stack->graphicsEffect();
+        return switchButton->parentWidget()->graphicsEffect() && stack->graphicsEffect();
     };
     opacity->setValue(qRound(HALO_BELOW * 100));
     require(!haloOn() && foregroundColor(tasks, theme::color("ink-muted")) == theme::color("ink-muted"),
@@ -477,7 +532,8 @@ void Controller::interactionSmokeTest(const QString &dir) {
     // #17: the application icon reaches every window, the tray's source and the executable itself.
     const auto sizes = qApp->windowIcon().availableSizes();
     require(sizes.contains(QSize(16, 16)) && sizes.contains(QSize(24, 24)) && sizes.contains(QSize(256, 256)) &&
-                floating->windowIcon().pixmap(16, 16).toImage().pixelColor(8, 1).rgb() == QColor("#2563eb").rgb(),
+                floating->windowIcon().pixmap(16, 16).toImage().pixelColor(8, 1) ==
+                    QImage(":/theme/app-icon-16.png").pixelColor(8, 1),
             "application icon set on the windows");
 #ifdef Q_OS_WIN
     const auto exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();

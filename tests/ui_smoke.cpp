@@ -3,6 +3,9 @@
 #include "ui/widgets/smartentry.h"
 #include "ui/widgets/widgettools.h"
 #include <algorithm>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 void smartEntryParserTests();
 
@@ -143,7 +146,10 @@ bool Controller::smokeTest(const QString &dir) {
                         ++white;
                 }
             require(checked ? (colored > 0 && white > 0) : colored == 0,
-                    "hollow progress ring and central completion check rendering");
+                    "task circle and plan ring completion check rendering");
+            const auto inner = image.pixelColor(17, 10);
+            require((checked && !plan) ? inner != QColor(Qt::white) : inner == QColor(Qt::white),
+                    "completed task has solid circle while plan ring stays hollow");
             image.save(
                 dir +
                 QString("/checkbox-%1-%2.png").arg(plan ? "plan" : "task").arg(checked ? "done" : "pending"));
@@ -289,11 +295,22 @@ bool Controller::smokeTest(const QString &dir) {
     setTop(true);
     require(floating->windowFlags().testFlag(Qt::WindowStaysOnTopHint), "top flag");
     setTop(false);
+#ifdef Q_OS_WIN
+    // Check the native styles after appearance/topmost changes recreate the window handle.
+    auto floatingStyle = GetWindowLongPtr(reinterpret_cast<HWND>(floating->winId()), GWL_EXSTYLE);
+    require((floatingStyle & WS_EX_TOOLWINDOW) && !(floatingStyle & WS_EX_APPWINDOW),
+            "floating window stays out of Windows taskbar after preference changes");
+#endif
     auto manage = floating->findChild<QPushButton *>("openManager");
     require(manage != nullptr, "manager entry exists");
     manager->hide();
     manage->click();
     require(manager->isVisible(), "manager entry works");
+#ifdef Q_OS_WIN
+    auto managerStyle = GetWindowLongPtr(reinterpret_cast<HWND>(manager->winId()), GWL_EXSTYLE);
+    require(!(managerStyle & WS_EX_TOOLWINDOW) && !GetWindow(reinterpret_cast<HWND>(manager->winId()), GW_OWNER),
+            "manager remains an unowned taskbar window");
+#endif
     auto table = cal->findChild<QAbstractItemView *>();
     auto idx = table->model()->index(2, 3);
     QPoint pt = table->viewport()->mapTo(cal, table->visualRect(idx).center());
@@ -488,6 +505,74 @@ bool Controller::smokeTest(const QString &dir) {
     scrollbarSmokeTest(dir);
     editorLayoutSmokeTest(dir);
     calendarSmokeTest(dir);
+
+    // New manager entries choose the form before creating any database record.
+    dirty = false;
+    selected = 0;
+    fillEditor();
+    manager->show();
+    const int rowsBeforeNewForm = store.all().size();
+    auto newTask = manager->findChild<QPushButton *>("newTask");
+    auto newPlan = manager->findChild<QPushButton *>("newPlan");
+    require(newTask && newPlan && !manager->findChild<SmartEntry *>(),
+            "manager has separate creation buttons instead of quick input");
+    for (auto control : manager->findChildren<QPushButton *>())
+        require(control->text() != "悬浮窗" && control->text() != "退出", "redundant manager controls removed");
+    require(manager->findChild<QPushButton *>("managerSettings"), "manager retains settings entry");
+    newPlan->click();
+    require(selected == 0 && type->currentData() == "plan" && editorTabs->currentIndex() == 1 &&
+                inspector->isVisibleTo(manager) && store.all().size() == rowsBeforeNewForm && !hasEditorChanges(),
+            "add plan opens a clean plan form without creating a task");
+    manager->grab().save(dir + "/manager-new-plan.png");
+    title->setText("直接新建计划验证");
+    require(saveEditor() && selected != 0 && get(selected).type == "plan", "new plan saves directly as a plan");
+    const auto newPlanId = selected;
+    newTask->click();
+    require(selected == 0 && type->currentData() == "task" && editorTabs->currentIndex() == 0 &&
+                inspector->isVisibleTo(manager), "add task opens the task form");
+    manager->grab().save(dir + "/manager-new-task.png");
+    title->setText("保留未保存的新任务");
+    bool cancelledNewForm = false;
+    QTimer::singleShot(0, this, [&] {
+        if (auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+            cancelledNewForm = true;
+            box->button(QMessageBox::Cancel)->click();
+        }
+    });
+    newPlan->click();
+    require(cancelledNewForm && type->currentData() == "task" && title->text() == "保留未保存的新任务",
+            "cancelling a new form preserves the current draft");
+    selected = 0;
+    fillEditor();
+    closeEditor();
+    store.remove(newPlanId);
+    refresh();
+
+    // Exercise the actual application event loop: processEvents alone misses Qt's
+    // automatic quit when the last primary dialog closes beside a Qt::Tool window.
+    require(!qApp->quitOnLastWindowClosed(), "only explicit exit actions end the application");
+    manager->hide();
+    floating->show();
+    settingsDialog();
+    bool closedOnce = false, reopened = false, closedAgain = false;
+    QTimer lifecycle;
+    lifecycle.setSingleShot(true);
+    connect(&lifecycle, &QTimer::timeout, this, [&] {
+        closedAgain = !settingsWindow && !settingsPreview && floating->isVisible() && editor->isEnabled();
+        qApp->quit();
+    });
+    QTimer::singleShot(0, this, [this] { settingsWindow->close(); });
+    QTimer::singleShot(100, &lifecycle, [&] {
+        closedOnce = !settingsWindow && !settingsPreview && floating->isVisible() && editor->isEnabled();
+        settingsDialog();
+        reopened = settingsWindow && settingsPreview;
+        if (settingsWindow)
+            settingsWindow->reject();
+        lifecycle.start(100);
+    });
+    qApp->exec();
+    require(closedOnce && reopened && closedAgain,
+            "closing and reopening settings with only the floating window keeps the app alive");
 
     return true;
 }
@@ -1166,7 +1251,7 @@ void Controller::dateLabelSmokeTest(const QString &directory) {
     setDate(today);
     refresh();
 
-    auto quick = manager->findChild<SmartEntry *>();
+    auto quick = stack->currentWidget()->findChild<SmartEntry *>();
     quick->setPlainText("买菜 明天");
     const QString fresh = quick->toolTip();
     quick->setToolTip("昨日结果");
@@ -1235,8 +1320,9 @@ void Controller::smartEntrySmokeTest(const QString &directory) {
     dirty = false;
     selected = 0;
     fillEditor();
-    auto quick = manager->findChild<SmartEntry *>();
-    check(quick, "manager quick input exists");
+    stack->setCurrentIndex(0);
+    auto quick = stack->currentWidget()->findChild<SmartEntry *>();
+    check(quick, "floating quick input exists");
     quick->setPlainText("买菜");
     enter(quick);
     check(quick->toPlainText().isEmpty() && get().title == "买菜" && get().date.isEmpty(),
@@ -1420,8 +1506,8 @@ void Controller::categoryTagSmokeTest(const QString &directory) {
     }
     stack->setCurrentIndex(calendarPage ? 1 : 0);
 
-    auto quick = manager->findChild<SmartEntry *>();
-    QApplication::setActiveWindow(manager);
+    auto quick = stack->currentWidget()->findChild<SmartEntry *>();
+    QApplication::setActiveWindow(floating);
     quick->setFocus();
     write(quick, "报修 #工");
     press(quick, Qt::Key_Escape);

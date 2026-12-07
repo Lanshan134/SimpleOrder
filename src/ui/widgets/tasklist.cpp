@@ -130,37 +130,51 @@ class RowDelegate : public QStyledItemDelegate {
         const auto feedback = list ? list->feedbackFrame(idx.data(Qt::UserRole).toLongLong())
                                    : std::optional<TaskList::FeedbackFrame>();
         const QRectF check(r.left() + 6, r.center().y() - 9, 18, 18);
-        const int goal = plan ? qMax(1, idx.data(Qt::UserRole + 9).toInt()) : 1;
-        const qreal fraction = feedback ? feedback->fraction : plan
-            ? qBound(0.0, idx.data(Qt::UserRole + 8).toDouble() / goal, 1.0) : done ? 1.0 : 0.0;
-        const int segments = goal <= 12 ? goal : 1;
-        const qreal sweep = 360.0 / segments, gap = segments > 1 ? 7.0 : 0.0;
-        const QRectF ring = check.adjusted(1.5, 1.5, -1.5, -1.5);
-        p->setBrush(Qt::NoBrush);
-        for (int segment = 0; segment < segments; ++segment) {
-            const qreal start = 90 - segment * sweep - gap / 2;
-            p->setPen(QPen(foregroundColor(opt.widget, theme::color("control-border")), 3.0,
-                           Qt::SolidLine, Qt::FlatCap));
-            p->drawArc(ring, qRound(start * 16), -qRound((sweep - gap) * 16));
-            const qreal filled = qBound(0.0, fraction * segments - segment, 1.0);
-            if (filled > 0) {
-                p->setPen(QPen(foregroundColor(opt.widget, theme::color("accent")), 3.0,
-                               Qt::SolidLine, Qt::FlatCap));
-                p->drawArc(ring, qRound(start * 16), -qRound((sweep - gap) * filled * 16));
+        if (!plan) {
+            const QColor circle = foregroundColor(opt.widget, theme::color(done ? "accent" : "control-border"));
+            p->setPen(QPen(circle, 1.5));
+            p->setBrush(done ? circle : surfaceColor(opt.widget, theme::color("surface"), "surfaceOpacity"));
+            p->drawEllipse(check.adjusted(.75, .75, -.75, -.75));
+            if (done) {
+                const QPointF centre = check.center();
+                const QPointF tick[] = {centre + QPointF(-4, 0), centre + QPointF(-1, 3), centre + QPointF(4, -3)};
+                p->setPen(QPen(foregroundColor(opt.widget, Qt::white), 1.8, Qt::SolidLine, Qt::RoundCap,
+                               Qt::RoundJoin));
+                p->drawPolyline(tick, 3);
             }
-        }
-        const qreal tickAmount = feedback ? feedback->tick : done ? 1.0 : 0.0;
-        if (tickAmount > 0) {
-            const QPointF centre = check.center();
-            const QPointF tick[] = {centre + QPointF(-4, 0), centre + QPointF(-1, 3), centre + QPointF(4, -3)};
-            p->setPen(QPen(foregroundColor(opt.widget, theme::color("accent")), 1.8, Qt::SolidLine, Qt::RoundCap,
-                           Qt::RoundJoin));
-            const qreal draw = tickAmount;
-            if (draw > 0) {
-                const qreal first = qMin(1.0, draw / .4), second = qMax(0.0, (draw - .4) / .6);
-                p->drawLine(tick[0], tick[0] + (tick[1] - tick[0]) * first);
-                if (second > 0)
-                    p->drawLine(tick[1], tick[1] + (tick[2] - tick[1]) * second);
+        } else {
+            const int goal = plan ? qMax(1, idx.data(Qt::UserRole + 9).toInt()) : 1;
+            const qreal fraction = feedback ? feedback->fraction : plan
+                ? qBound(0.0, idx.data(Qt::UserRole + 8).toDouble() / goal, 1.0) : done ? 1.0 : 0.0;
+            const int segments = goal <= 12 ? goal : 1;
+            const qreal sweep = 360.0 / segments, gap = segments > 1 ? 7.0 : 0.0;
+            const QRectF ring = check.adjusted(1.5, 1.5, -1.5, -1.5);
+            p->setBrush(Qt::NoBrush);
+            for (int segment = 0; segment < segments; ++segment) {
+                const qreal start = 90 - segment * sweep - gap / 2;
+                p->setPen(QPen(foregroundColor(opt.widget, theme::color("control-border")), 3.0,
+                               Qt::SolidLine, Qt::FlatCap));
+                p->drawArc(ring, qRound(start * 16), -qRound((sweep - gap) * 16));
+                const qreal filled = qBound(0.0, fraction * segments - segment, 1.0);
+                if (filled > 0) {
+                    p->setPen(QPen(foregroundColor(opt.widget, theme::color("accent")), 3.0,
+                                   Qt::SolidLine, Qt::FlatCap));
+                    p->drawArc(ring, qRound(start * 16), -qRound((sweep - gap) * filled * 16));
+                }
+            }
+            const qreal tickAmount = feedback ? feedback->tick : done ? 1.0 : 0.0;
+            if (tickAmount > 0) {
+                const QPointF centre = check.center();
+                const QPointF tick[] = {centre + QPointF(-4, 0), centre + QPointF(-1, 3), centre + QPointF(4, -3)};
+                p->setPen(QPen(foregroundColor(opt.widget, theme::color("accent")), 1.8, Qt::SolidLine, Qt::RoundCap,
+                               Qt::RoundJoin));
+                const qreal draw = tickAmount;
+                if (draw > 0) {
+                    const qreal first = qMin(1.0, draw / .4), second = qMax(0.0, (draw - .4) / .6);
+                    p->drawLine(tick[0], tick[0] + (tick[1] - tick[0]) * first);
+                    if (second > 0)
+                        p->drawLine(tick[1], tick[1] + (tick[2] - tick[1]) * second);
+                }
             }
         }
         // Done rows fade the dot only; strikethrough and a lighter tone carry the state at readable contrast.
@@ -256,13 +270,71 @@ TaskList::TaskList(QWidget *parent) : QListWidget(parent) {
             setCurrentRow(-1);
             if (complete && !property("previewOnly").toBool())
                 complete(id);
-        } else if (edit)
+        } else if (edit && !property("inlineRename").toBool())
             edit(id);
     });
     connect(this, &QListWidget::itemActivated, this, [this](QListWidgetItem *i) {
+        if (property("inlineRename").toBool())
+            return;
         if (edit && i->data(Qt::UserRole).toLongLong())
             edit(i->data(Qt::UserRole).toLongLong());
     });
+}
+void TaskList::beginRename(QListWidgetItem *row) {
+    if (!row || !row->data(Qt::UserRole).toLongLong())
+        return;
+    finishRename(false);
+    auto input = new QLineEdit(viewport());
+    nameEditor = input;
+    input->setObjectName("inlineItemName");
+    input->setProperty("itemId", row->data(Qt::UserRole));
+    input->setProperty("originalName", row->text());
+    input->setAccessibleName("事项名称");
+    input->setMaxLength(1000);
+    input->setText(row->text());
+    input->setFont(font());
+    const int detailWidth = qMin(scaled(this, 130), QFontMetrics(font()).horizontalAdvance(row->data(Qt::UserRole + 4).toString()));
+    input->setGeometry(visualItemRect(row).adjusted(scaled(this, 32), 0,
+                                                  -detailWidth - scaled(this, 28) - checkInset(this), 0));
+    input->installEventFilter(this);
+    input->show();
+    input->setFocus();
+    input->selectAll();
+}
+void TaskList::finishRename(bool save) {
+    if (!nameEditor)
+        return;
+    auto input = nameEditor.data();
+    const auto name = input->text().trimmed();
+    if (save && name.isEmpty())
+        return;
+    const auto id = input->property("itemId").toLongLong();
+    const bool changed = name != input->property("originalName").toString();
+    nameEditor.clear();
+    input->removeEventFilter(this);
+    input->hide();
+    input->deleteLater();
+    if (save && changed && renameItem)
+        renameItem(id, name);
+}
+bool TaskList::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == nameEditor) {
+        if (event->type() == QEvent::InputMethod)
+            nameEditor->setProperty("composing", !static_cast<QInputMethodEvent *>(event)->preeditString().isEmpty());
+        if (event->type() == QEvent::KeyPress) {
+            auto key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Escape || key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+                if (nameEditor->property("composing").toBool())
+                    return QListWidget::eventFilter(watched, event);
+                finishRename(key->key() != Qt::Key_Escape);
+                return true;
+            }
+        } else if (event->type() == QEvent::FocusOut) {
+            // Clicking away cancels; only Enter writes the new name.
+            finishRename(false);
+        }
+    }
+    return QListWidget::eventFilter(watched, event);
 }
 bool TaskList::inCheck(const QPoint &p) const {
     return p.x() < scaled(this, 30);
@@ -322,6 +394,7 @@ void TaskList::showCompletionFeedback(const Item &before, const Item &after) {
     toast->announce(name + " · " + result);
 }
 void TaskList::fill(const QList<Item> &items, bool headings) {
+    finishRename(false);
     QSignalBlocker block(this);
     // Refilling keeps the keyboard position: the same item, or the nearest item row if it has gone.
     const qint64 currentId = currentItem() ? currentItem()->data(Qt::UserRole).toLongLong() : 0;
@@ -460,6 +533,13 @@ void TaskList::wheelEvent(QWheelEvent *event) {
     event->accept();
 }
 void TaskList::keyPressEvent(QKeyEvent *event) {
+    if (property("inlineRename").toBool() &&
+        (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && currentItem()) {
+        if (edit && currentItem()->data(Qt::UserRole).toLongLong())
+            edit(currentItem()->data(Qt::UserRole).toLongLong());
+        event->accept();
+        return;
+    }
     if (event->key() == Qt::Key_Space && currentItem() && currentItem()->data(Qt::UserRole).toLongLong()) {
         // Holding Space toggles once, not on every repeat.
         if (complete && !property("previewOnly").toBool() && !event->isAutoRepeat())
@@ -484,13 +564,15 @@ QMenu *TaskList::createItemMenu(qint64 id) {
         if (togglePin)
             togglePin(id);
     });
-    auto doneAction =
-        menu->addAction(row->data(Qt::UserRole + 3).toBool() ? "撤销完成" : "完成 / 记录一次进度");
-    doneAction->setEnabled(!property("previewOnly").toBool());
-    connect(doneAction, &QAction::triggered, this, [this, id] {
-        if (complete)
-            complete(id);
-    });
+    if (!property("inlineRename").toBool()) {
+        auto doneAction =
+            menu->addAction(row->data(Qt::UserRole + 3).toBool() ? "撤销完成" : "完成 / 记录一次进度");
+        doneAction->setEnabled(!property("previewOnly").toBool());
+        connect(doneAction, &QAction::triggered, this, [this, id] {
+            if (complete)
+                complete(id);
+        });
+    }
     auto editAction = menu->addAction(property("previewOnly").toBool() ? "查看事项" : "编辑事项");
     connect(editAction, &QAction::triggered, this, [this, id] {
         if (contextEdit)
@@ -498,9 +580,29 @@ QMenu *TaskList::createItemMenu(qint64 id) {
         else if (edit)
             edit(id);
     });
+    if (property("inlineRename").toBool()) {
+        auto remove = new QWidgetAction(menu);
+        remove->setText("删除");
+        remove->setObjectName("deleteItem");
+        remove->setEnabled(!property("previewOnly").toBool());
+        auto label = new QLabel("删除");
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        const auto labelStyle = [label](bool active) {
+            label->setStyleSheet(QString("QLabel { color:%1; background:%2; padding:6px 16px; border-radius:4px; } QLabel:disabled { color:%3; }")
+                .arg(theme::color("danger").name(), active ? theme::color("selection").name() : "transparent",
+                     theme::color("ink-disabled").name()));
+        };
+        labelStyle(false);
+        remove->setDefaultWidget(label);
+        menu->addAction(remove);
+        connect(menu, &QMenu::hovered, label, [remove, labelStyle](QAction *action) { labelStyle(action == remove); });
+        connect(remove, &QAction::triggered, this, [this, id] { if (removeItem) removeItem(id); });
+    }
     return menu;
 }
 void TaskList::setPreviewOnly(bool enabled) {
+    if (enabled)
+        finishRename(false);
     setProperty("previewOnly", enabled);
     setDragEnabled(!enabled);
     viewport()->update();

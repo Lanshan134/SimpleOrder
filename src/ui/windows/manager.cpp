@@ -27,10 +27,8 @@ void Controller::buildManager() {
     label->setObjectName("windowTitle");
     header->addWidget(label);
     header->addStretch();
-    auto showFloat = button("悬浮窗"), settingsButton = button("设置"), exit = button("退出");
-    header->addWidget(showFloat);
+    auto settingsButton = button("设置", "managerSettings");
     header->addWidget(settingsButton);
-    header->addWidget(exit);
     lv->addLayout(header);
     search = new QLineEdit;
     search->setPlaceholderText("搜索事项");
@@ -49,11 +47,38 @@ void Controller::buildManager() {
         updateLists();
     });
     lv->addWidget(showHistory);
-    lv->addWidget(quickBar("添加事项", [this](QString t) {
-        bool created = false;
-        guard([&] { created = add(t); });
-        return created;
-    }));
+    auto createBar = new QWidget;
+    createBar->setObjectName("quickAddBar");
+    auto createLayout = new QHBoxLayout(createBar);
+    createLayout->setContentsMargins(0, 6, 0, 0);
+    createLayout->setSpacing(8);
+    auto newTask = button("添加任务", "newTask");
+    auto newPlan = button("添加计划", "newPlan");
+    createLayout->addWidget(newTask, 1);
+    createLayout->addWidget(newPlan, 1);
+    lv->addWidget(createBar);
+    const auto createItem = [this](bool plan) {
+        if (settingsPreview || !leaveEditor())
+            return;
+        const auto openForm = [this, plan] {
+            selected = 0;
+            fillEditor();
+            openEditor();
+            type->setCurrentIndex(type->findData(plan ? "plan" : "task"));
+            editorBaseline = editorContents();
+            dirty = false;
+            status->setText("填写后保存" + QString(plan ? "计划" : "任务"));
+            title->setFocus();
+        };
+        if (itemWindow) {
+            itemWindow->close();
+            QTimer::singleShot(0, this, openForm);
+        } else {
+            openForm();
+        }
+    };
+    connect(newTask, &QPushButton::clicked, this, [createItem] { createItem(false); });
+    connect(newPlan, &QPushButton::clicked, this, [createItem] { createItem(true); });
     managerSplit->addWidget(left);
 
     auto center = new QFrame;
@@ -221,17 +246,7 @@ void Controller::buildManager() {
         title->setFocus();
     });
 
-    connect(showFloat, &QPushButton::clicked, this, [this] {
-        floating->show();
-        floating->raise();
-    });
     connect(settingsButton, &QPushButton::clicked, this, [this] { settingsDialog(); });
-    connect(exit, &QPushButton::clicked, this, [this] {
-        if (leaveEditor()) {
-            persistGeometry();
-            qApp->quit();
-        }
-    });
     connect(save, &QPushButton::clicked, this, [this] { guard([&] { saveEditor(); }); });
     connect(cancel, &QPushButton::clicked, this, [this] { fillEditor(); });
     connect(del, &QPushButton::clicked, this, [this] {

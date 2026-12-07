@@ -275,7 +275,7 @@ void Controller::calendarSmokeTest(const QString &directory) {
     wheel(0, {}, Qt::ScrollEnd);
     floatCal->expandButton->click();
     pause(50);
-    auto dragHandle = floating->findChild<QLabel *>("windowTitle")->parentWidget();
+    auto dragHandle = switchButton->parentWidget();
     const QPoint handleAt(4, 4);
     QMouseEvent dragPress(QEvent::MouseButtonPress, handleAt, dragHandle->mapToGlobal(handleAt),
                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);

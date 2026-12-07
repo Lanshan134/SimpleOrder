@@ -24,6 +24,11 @@ QPushButton { font-size:14px; border:2px solid transparent; background:transpare
 QPushButton:hover { background:@hover; color:@ink; }
 QPushButton:pressed { background:@pressed; }
 QPushButton:focus { border-color:@focus; }
+QPushButton#floatingSwitch { font-size:20px; font-weight:600; color:@ink; background:transparent; border:0; padding:0 2px; }
+QPushButton#floatingSwitch:hover { color:@accent; background:transparent; }
+QPushButton#floatingSwitch:pressed { color:@accent-hover; }
+QPushButton#floatingSwitch:focus { border:0; padding:0 2px; }
+QPushButton#newTask, QPushButton#newPlan { border:1px solid @control-border; padding:7px 10px; color:@ink; }
 QPushButton#expandButton { font-size:12px; padding:0 4px; margin-top:6px; }
 QPushButton#primary { background:@accent; color:white; padding:5px 16px; }
 QPushButton#primary:hover { background:@accent-hover; }
