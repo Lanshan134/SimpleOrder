@@ -119,6 +119,7 @@ class Controller : public QObject {
     void calendarEditorSmokeTest();
     void interactionSmokeTest(const QString &directory);
     void planFeedbackSmokeTest(const QString &directory);
+    void hoverCardSmokeTest(const QString &directory);
     void applyPreferences();
     bool visibleItem(const Item &) const;
     QList<Item> sortedItems(QList<Item>) const;

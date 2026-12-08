@@ -11,6 +11,7 @@
 
 class QMenu;
 class QTimer;
+class ItemHoverCard;
 
 // 昨天, 今天 or 明天, and empty for any other day.
 QString relativeDay(const QDate &date, const QDate &today);
@@ -27,6 +28,7 @@ class TaskList : public QListWidget {
     QPoint pressedAt;
     bool inCheck(const QPoint &p) const;
     QPointer<QLineEdit> nameEditor;
+    QPointer<ItemHoverCard> hoverCard;
     void beginRename(QListWidgetItem *row);
     void finishRename(bool save);
     struct FeedbackState {
@@ -88,4 +90,5 @@ class TaskList : public QListWidget {
     void contextMenuEvent(QContextMenuEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
     bool eventFilter(QObject *, QEvent *) override;
+    bool viewportEvent(QEvent *) override;
 };
