@@ -2,7 +2,7 @@
 #include <algorithm>
 
 bool Controller::visibleItem(const Item &i) const {
-    return !i.done || (settings.value("showCompleted", true).toBool() &&
+    return !i.done || (!i.completedHidden && settings.value("showCompleted", true).toBool() &&
                        visibleInActive(i, QDateTime::currentDateTimeUtc(),
                                        settings.value("retentionHours", 48).toInt()));
 }

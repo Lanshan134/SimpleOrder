@@ -501,6 +501,7 @@ bool Controller::smokeTest(const QString &dir) {
     require(settingsSmokeTest(dir), "classified settings regression");
     interactionSmokeTest(dir);
     planFeedbackSmokeTest(dir);
+    completionVisibilitySmokeTest(dir);
     floatingSmokeTest(dir);
     scrollbarSmokeTest(dir);
     editorLayoutSmokeTest(dir);
