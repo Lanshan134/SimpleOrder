@@ -502,6 +502,7 @@ bool Controller::smokeTest(const QString &dir) {
     interactionSmokeTest(dir);
     planFeedbackSmokeTest(dir);
     postponeSmokeTest(dir);
+    completionVisibilitySmokeTest(dir);
     floatingSmokeTest(dir);
     scrollbarSmokeTest(dir);
     editorLayoutSmokeTest(dir);

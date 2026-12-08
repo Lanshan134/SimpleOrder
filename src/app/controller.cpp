@@ -162,6 +162,9 @@ void Controller::bindList(TaskList *list) {
             refresh();
         });
     };
+    list->setHidden = [this, list](qint64 id, QDate occurrence, bool hidden) {
+        guard([&] { setItemHidden(id, occurrence, hidden, list); });
+    };
     list->postponeItem = [this, list](qint64 id) { guard([&] { postponeDay(id, list); }); };
     list->edit = [this, floatingList](qint64 id) { floatingList ? editFloatingItem(id) : choose(id); };
     list->contextEdit = list->edit;
@@ -246,6 +249,8 @@ void Controller::updateLists() {
         visible << sortedItems(part);
     }
     all->fill(visible, true);
+    dayItems->setProperty("occurrenceDate", day);
+    floatDay->setProperty("occurrenceDate", day);
     dayItems->fill(sortedItems(dayRows));
     floatDay->fill(sortedItems(floatRows));
     fitDayList();
@@ -413,6 +418,23 @@ void Controller::postponeDay(qint64 id, TaskList *source) {
         refresh();
         if (source)
             source->showActionFeedback(item.title, "已延期至 " + item.date);
+        return;
+    }
+}
+void Controller::setItemHidden(qint64 id, QDate occurrence, bool hidden, TaskList *source) {
+    if (settingsPreview || !occurrence.isValid())
+        return;
+    for (auto item : store.all()) {
+        if (item.id != id)
+            continue;
+        const auto state = planState(item, occurrence);
+        if (!state.done || state.completedHidden == hidden)
+            return;
+        item = setCompletionHidden(item, occurrence, hidden);
+        store.save(item);
+        refresh();
+        if (source)
+            source->showActionFeedback(item.title, hidden ? "已隐藏，可在管理面板历史中查看" : "已恢复全局显示规则");
         return;
     }
 }

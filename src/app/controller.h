@@ -108,6 +108,7 @@ class Controller : public QObject {
     void schedule(qint64, QDate);
     void postponeDay(qint64, TaskList *source);
     void showDraftAttention();
+    void setItemHidden(qint64, QDate, bool hidden, TaskList *source);
     bool add(const QString &, QDate = {});
     void settingsDialog();
     void layoutSmokeTest(const QString &directory);
@@ -122,6 +123,7 @@ class Controller : public QObject {
     void interactionSmokeTest(const QString &directory);
     void planFeedbackSmokeTest(const QString &directory);
     void postponeSmokeTest(const QString &directory);
+    void completionVisibilitySmokeTest(const QString &directory);
     void applyPreferences();
     bool visibleItem(const Item &) const;
     QList<Item> sortedItems(QList<Item>) const;

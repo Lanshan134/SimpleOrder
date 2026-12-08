@@ -25,6 +25,7 @@ SOURCES += \
     src/ui/windows/settings.cpp \
     src/ui/windows/window.cpp \
     tests/calendar_smoke.cpp \
+    tests/completion_visibility.cpp \
     tests/entryparser_tests.cpp \
     tests/floating_smoke.cpp \
     tests/interaction_smoke.cpp \

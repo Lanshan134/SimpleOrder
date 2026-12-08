@@ -90,6 +90,23 @@ Item planState(Item i, const QDate &d) {
     i.progress = record.value("count").toInt();
     i.done = i.progress >= i.target;
     i.completedAt = i.done ? record.value("at").toString() : QString();
+    i.completedHidden = i.done && record.value("hidden").toBool();
+    return i;
+}
+Item setCompletionHidden(Item i, const QDate &d, bool hidden) {
+    i = planState(i, d);
+    if (!i.done)
+        return i;
+    i.completedHidden = hidden;
+    if (i.type == "plan" && !i.rule.isEmpty()) {
+        const auto key = planBucket(i, d);
+        auto record = i.records.value(key).toObject();
+        if (hidden)
+            record.insert("hidden", true);
+        else
+            record.remove("hidden");
+        i.records.insert(key, record);
+    }
     return i;
 }
 Item recordPlan(Item i, const QDate &d) {
@@ -98,6 +115,7 @@ Item recordPlan(Item i, const QDate &d) {
     i = planState(i, d);
     i.progress = i.done ? 0 : qMin(i.target, i.progress + 1);
     i.done = i.progress >= i.target;
+    i.completedHidden = false;
     i.completedAt = i.done ? QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs) : QString();
     i.records.insert(planBucket(i, d), QJsonObject{{"count", i.progress}, {"at", i.completedAt}});
     return i;
@@ -145,6 +163,8 @@ void validatePlan(const Item &i) {
         invalid("指定日期和间隔重复每次记录一次完成");
     for (auto it = i.records.begin(); it != i.records.end(); ++it) {
         auto r = it.value().toObject();
+        if (r.contains("hidden") && !r.value("hidden").isBool())
+            invalid("计划隐藏字段无效");
         if (!it.value().isObject() || r.value("count").toInt(-1) < 0 || r.value("count").toInt() > 9999)
             invalid("计划完成记录无效");
     }

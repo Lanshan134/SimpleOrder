@@ -63,7 +63,23 @@ Store::Store(const QString &path) {
         fail(stamp.lastError().text());
     run("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT)");
     run("INSERT OR IGNORE INTO meta(key,value) VALUES('schema','1')");
-    run("UPDATE meta SET value='3' WHERE key='schema'");
+    if (!db.record("items").contains("completed_hidden")) {
+        const auto backup = path + ".before-v22-" +
+                            QDateTime::currentDateTimeUtc().toString("yyyyMMddHHmmsszzz") + ".bak";
+        if (!QFile::copy(path, backup))
+            fail("隐藏状态升级前备份失败，未修改表结构");
+        if (!db.transaction())
+            fail(db.lastError().text());
+        try {
+            run("ALTER TABLE items ADD COLUMN completed_hidden INTEGER NOT NULL DEFAULT 0");
+            run("UPDATE meta SET value='4' WHERE key='schema'");
+            if (!db.commit())
+                fail(db.lastError().text());
+        } catch (...) {
+            db.rollback();
+            throw;
+        }
+    }
 }
 Store::~Store() {
     db.close();
@@ -93,11 +109,17 @@ QList<Item> Store::all() const {
         i.completedAt = q.value(13).toString();
         i.rule = QJsonDocument::fromJson(q.value(14).toByteArray()).object();
         i.records = QJsonDocument::fromJson(q.value(15).toByteArray()).object();
+        i.completedHidden = i.done && (i.type != "plan" || i.rule.isEmpty()) && q.value(16).toBool();
         out << i;
     }
     return out;
 }
 Item Store::save(Item i) {
+    // Rule-based rows persist today's cached state; hidden state belongs to each record,
+    // never to the shared row (including when a historical date is edited).
+    validatePlan(i);
+    if (i.type == "plan" && !i.rule.isEmpty())
+        i = planState(i, QDate::currentDate());
     i.title = i.title.trimmed();
     if (i.title.isEmpty() || i.title.size() > 200)
         fail("事项名称应为 1–200 个字符");
@@ -108,8 +130,10 @@ Item Store::save(Item i) {
         fail("事项种类或类型无效");
     if (i.done && i.completedAt.isEmpty())
         i.completedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-    if (!i.done)
+    if (!i.done) {
         i.completedAt.clear();
+        i.completedHidden = false;
+    }
     if (!i.completedAt.isEmpty() && !QDateTime::fromString(i.completedAt, Qt::ISODateWithMs).isValid())
         fail("完成时间无效");
     if (!i.date.isEmpty() && (!QDate::fromString(i.date, Qt::ISODate).isValid() ||
@@ -125,19 +149,20 @@ Item Store::save(Item i) {
     validatePlan(i);
     QSqlQuery q(db);
     QString fields = "title=?,grp=?,type=?,date=?,time=?,time_kind=?,notes=?,pinned=?,done=?,show_calendar=?,"
-                     "progress=?,target=?,completed_at=?,rule=?,records=?";
+                     "progress=?,target=?,completed_at=?,rule=?,records=?,completed_hidden=?";
     if (i.id)
         q.prepare("UPDATE items SET " + fields + " WHERE id=?");
     else
         q.prepare("INSERT INTO "
                   "items(title,grp,type,date,time,time_kind,notes,pinned,done,show_calendar,progress,target,"
-                  "completed_at,rule,records) "
-                  "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+                  "completed_at,rule,records,completed_hidden) "
+                  "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     for (const auto &v :
          QVariantList{i.title, i.group, i.type, i.date, i.time, i.timeKind, i.notes, i.pinned, i.done,
                       i.showCalendar, i.progress, i.target, i.completedAt,
                       QString::fromUtf8(QJsonDocument(i.rule).toJson(QJsonDocument::Compact)),
-                      QString::fromUtf8(QJsonDocument(i.records).toJson(QJsonDocument::Compact))})
+                      QString::fromUtf8(QJsonDocument(i.records).toJson(QJsonDocument::Compact)),
+                      i.completedHidden && (i.type != "plan" || i.rule.isEmpty())})
         q.addBindValue(v);
     if (i.id)
         q.addBindValue(i.id);
@@ -197,13 +222,14 @@ QJsonObject Store::json(const Item &i) {
             {"progress", i.progress},
             {"target", i.target},
             {"completedAt", i.completedAt},
+            {"completedHidden", i.completedHidden && (i.type != "plan" || i.rule.isEmpty())},
             {"rule", i.rule},
             {"records", i.records}};
 }
 Item Store::parse(const QJsonObject &o) {
     if (!o["title"].isString() || !o["type"].isString() || !o["group"].isString())
         fail("备份缺少必要字段");
-    for (const QString &k : QStringList{"pinned", "done", "showCalendar"})
+    for (const QString &k : QStringList{"pinned", "done", "showCalendar", "completedHidden"})
         if (o.contains(k) && !o[k].isBool())
             fail("备份布尔字段无效：" + k);
     for (const QString &k : QStringList{"progress", "target"})
@@ -226,11 +252,13 @@ Item Store::parse(const QJsonObject &o) {
     i.progress = o["progress"].toInt();
     i.target = o["target"].toInt(1);
     i.completedAt = o["completedAt"].toString();
+    i.completedHidden = o["completedHidden"].toBool();
     for (const auto &key : {"rule", "records"})
         if (o.contains(key) && !o[key].isObject())
             fail("计划配置或记录格式无效");
     i.rule = o["rule"].toObject();
     i.records = o["records"].toObject();
+    validatePlan(i);
     return i;
 }
 void Store::backup(const QString &path) const {
@@ -244,7 +272,7 @@ void Store::backup(const QString &path) const {
     for (auto c : categories())
         types.append(QJsonObject{{"id", c.id}, {"name", c.name}, {"color", c.color}});
     const QByteArray bytes =
-        QJsonDocument(QJsonObject{{"version", 3}, {"items", arr}, {"categories", types}}).toJson();
+        QJsonDocument(QJsonObject{{"version", 4}, {"items", arr}, {"categories", types}}).toJson();
     if (f.write(bytes) != bytes.size() || !f.commit())
         fail(f.errorString());
 }

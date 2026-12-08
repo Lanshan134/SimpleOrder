@@ -41,6 +41,7 @@ class TaskList : public QListWidget {
     std::function<void(qint64)> edit, contextEdit, complete, togglePin;
     std::function<void(qint64)> removeItem;
     std::function<void(qint64)> postponeItem;
+    std::function<void(qint64, QDate, bool)> setHidden;
     std::function<bool(qint64, const QString &)> renameItem;
     QMenu *createItemMenu(qint64 id);
     explicit TaskList(QWidget *parent = nullptr);

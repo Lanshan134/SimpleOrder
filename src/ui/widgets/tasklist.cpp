@@ -434,6 +434,8 @@ void TaskList::fill(const QList<Item> &items, bool headings) {
         row->setData(Qt::UserRole + 7, reschedulable(i));
         row->setData(Qt::UserRole + 8, i.progress);
         row->setData(Qt::UserRole + 9, i.target);
+        row->setData(Qt::UserRole + 11, i.completedHidden);
+        row->setData(Qt::UserRole + 12, i.type == "plan" && !i.rule.isEmpty());
         row->setData(Qt::UserRole + 10, i.type == "task" && !i.done &&
                                            QDate::fromString(i.date, Qt::ISODate).isValid());
         bool dates = !property("showDates").isValid() || property("showDates").toBool();
@@ -462,6 +464,8 @@ void TaskList::fill(const QList<Item> &items, bool headings) {
                                             : QString(i.done ? "任务，已完成" : "任务，未完成")};
         if (i.pinned)
             spoken << "置顶";
+        if (i.completedHidden)
+            spoken << "已手动隐藏";
         if (i.type != "plan" && !i.date.isEmpty())
             spoken << i.date + (i.time.isEmpty() ? QString() : " " + i.time);
         spoken << groupName(i.group);
@@ -589,6 +593,19 @@ QMenu *TaskList::createItemMenu(qint64 id) {
         else if (edit)
             edit(id);
     });
+    if (row->data(Qt::UserRole + 3).toBool()) {
+        const bool hidden = row->data(Qt::UserRole + 11).toBool();
+        auto hide = menu->addAction(hidden ? "取消手动隐藏" :
+                                   row->data(Qt::UserRole + 12).toBool() ? "隐藏本周期" : "隐藏此项");
+        hide->setObjectName("setCompletionHidden");
+        hide->setEnabled(!property("previewOnly").toBool());
+        const auto occurrence = property("occurrenceDate").toDate();
+        const auto effectiveDate = occurrence.isValid() ? occurrence : QDate::currentDate();
+        connect(hide, &QAction::triggered, this, [this, id, effectiveDate, hidden] {
+            if (setHidden)
+                setHidden(id, effectiveDate, !hidden);
+        });
+    }
     if (row->data(Qt::UserRole + 10).toBool()) {
         auto postpone = menu->addAction("延期一天");
         postpone->setObjectName("postponeDay");
