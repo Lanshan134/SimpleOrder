@@ -162,6 +162,7 @@ void Controller::bindList(TaskList *list) {
             refresh();
         });
     };
+    list->postponeItem = [this, list](qint64 id) { guard([&] { postponeDay(id, list); }); };
     list->edit = [this, floatingList](qint64 id) { floatingList ? editFloatingItem(id) : choose(id); };
     list->contextEdit = list->edit;
     list->complete = [this, list](qint64 id) {
@@ -363,6 +364,57 @@ void Controller::complete(qint64 id, QDate occurrence, TaskList *source) {
                 source->showCompletionFeedback(before, i);
             return;
         }
+}
+void Controller::showDraftAttention() {
+    if (itemWindow) {
+        itemWindow->showNormal();
+        itemWindow->raise();
+        itemWindow->activateWindow();
+    } else {
+        openEditor();
+        manager->showNormal();
+        manager->raise();
+        manager->activateWindow();
+    }
+    title->setFocus(Qt::OtherFocusReason);
+    if (auto previous = editor->findChild<QFrame *>("draftAttention", Qt::FindDirectChildrenOnly))
+        delete previous;
+    auto outline = new QFrame(editor);
+    outline->setObjectName("draftAttention");
+    outline->setAttribute(Qt::WA_TransparentForMouseEvents);
+    outline->setGeometry(editor->rect());
+    outline->setStyleSheet(QString("QFrame#draftAttention { background:transparent; border:2px solid %1; border-radius:4px; }")
+                              .arg(theme::color("accent").name()));
+    outline->show();
+    outline->raise();
+    QTimer::singleShot(180, outline, &QWidget::hide);
+    QTimer::singleShot(360, outline, &QWidget::show);
+    QTimer::singleShot(600, outline, &QObject::deleteLater);
+    QApplication::alert(editor->window(), 600);
+}
+void Controller::postponeDay(qint64 id, TaskList *source) {
+    if (settingsPreview)
+        return;
+    for (auto item : store.all()) {
+        if (item.id != id)
+            continue;
+        const auto original = QDate::fromString(item.date, Qt::ISODate);
+        if (item.type != "task" || item.done || !original.isValid())
+            return;
+        if (id == selected && hasEditorChanges()) {
+            showDraftAttention();
+            return;
+        }
+        const auto next = original.addDays(1);
+        if (!next.isValid())
+            throw std::runtime_error("日期超出可用范围");
+        item.date = next.toString(Qt::ISODate);
+        store.save(item);
+        refresh();
+        if (source)
+            source->showActionFeedback(item.title, "已延期至 " + item.date);
+        return;
+    }
 }
 void Controller::schedule(qint64 id, QDate d) {
     if (settingsPreview)
