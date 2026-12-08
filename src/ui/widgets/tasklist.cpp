@@ -387,9 +387,16 @@ void TaskList::showCompletionFeedback(const Item &before, const Item &after) {
         result = kind == "quota" ? "本周期已完成" : kind == "total" ? "目标已达成" : "本次已完成";
         result += QString(" · %1/%2").arg(after.progress).arg(after.target);
     }
+    showActionFeedback(after.title, result);
+}
+void TaskList::showActionFeedback(const QString &title, const QString &result) {
+    if (property("previewOnly").toBool())
+        return;
+    auto owner = window();
+    auto toast = dynamic_cast<PlanFeedbackToast *>(owner->findChild<QWidget *>("planFeedbackToast", Qt::FindDirectChildrenOnly));
     if (!toast)
         toast = new PlanFeedbackToast(owner);
-    const QString name = QFontMetrics(toast->font()).elidedText(after.title, Qt::ElideRight,
+    const QString name = QFontMetrics(toast->font()).elidedText(title, Qt::ElideRight,
                                                                qRound(120 * widgetScale(owner)));
     toast->announce(name + " · " + result);
 }
@@ -427,6 +434,8 @@ void TaskList::fill(const QList<Item> &items, bool headings) {
         row->setData(Qt::UserRole + 7, reschedulable(i));
         row->setData(Qt::UserRole + 8, i.progress);
         row->setData(Qt::UserRole + 9, i.target);
+        row->setData(Qt::UserRole + 11, i.completedHidden);
+        row->setData(Qt::UserRole + 12, i.type == "plan" && !i.rule.isEmpty());
         bool dates = !property("showDates").isValid() || property("showDates").toBool();
         bool times = !property("showTimes").isValid() || property("showTimes").toBool();
         bool counts = !property("showProgress").isValid() || property("showProgress").toBool();
@@ -453,6 +462,8 @@ void TaskList::fill(const QList<Item> &items, bool headings) {
                                             : QString(i.done ? "任务，已完成" : "任务，未完成")};
         if (i.pinned)
             spoken << "置顶";
+        if (i.completedHidden)
+            spoken << "已手动隐藏";
         if (i.type != "plan" && !i.date.isEmpty())
             spoken << i.date + (i.time.isEmpty() ? QString() : " " + i.time);
         spoken << groupName(i.group);
@@ -580,6 +591,19 @@ QMenu *TaskList::createItemMenu(qint64 id) {
         else if (edit)
             edit(id);
     });
+    if (row->data(Qt::UserRole + 3).toBool()) {
+        const bool hidden = row->data(Qt::UserRole + 11).toBool();
+        auto hide = menu->addAction(hidden ? "取消手动隐藏" :
+                                   row->data(Qt::UserRole + 12).toBool() ? "隐藏本周期" : "隐藏此项");
+        hide->setObjectName("setCompletionHidden");
+        hide->setEnabled(!property("previewOnly").toBool());
+        const auto occurrence = property("occurrenceDate").toDate();
+        const auto effectiveDate = occurrence.isValid() ? occurrence : QDate::currentDate();
+        connect(hide, &QAction::triggered, this, [this, id, effectiveDate, hidden] {
+            if (setHidden)
+                setHidden(id, effectiveDate, !hidden);
+        });
+    }
     if (property("inlineRename").toBool()) {
         auto remove = new QWidgetAction(menu);
         remove->setText("删除");
