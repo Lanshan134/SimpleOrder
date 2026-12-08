@@ -6,7 +6,7 @@
 
 | 序号 | 方向 | 安排 |
 | --- | --- | --- |
-| 1 | 悬浮窗逻辑改善（已有） | v2.2.0：已有改动验收与小幅收尾，复用 #18 |
+| 1 | 悬浮窗逻辑改善（已有） | v2.2.0：已有改动验收与小幅收尾，复用 #18；悬停提示精简见 [#35](https://github.com/Lanshan134/SimpleOrder/issues/35)、[PR #36](https://github.com/Lanshan134/SimpleOrder/pull/36) |
 | 2 | 管理面板交互改善 | [#31](https://github.com/Lanshan134/SimpleOrder/issues/31) 本轮暂不处理，后续再确认范围与排期 |
 | 3 | 延期处理、单条已完成事项隐藏 | v2.2.0：候选实现见 [PR #33](https://github.com/Lanshan134/SimpleOrder/pull/33)、[PR #34](https://github.com/Lanshan134/SimpleOrder/pull/34)，待审阅及剩余验收 |
 | 4 | 更好的备注：快速编写、查看、富文本 | 后续备选，具体编辑体验及富文本范围待讨论 |

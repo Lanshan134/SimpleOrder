@@ -9,6 +9,7 @@
 | 方向 | 本版安排 | 当前依据与下一步 |
 | --- | --- | --- |
 | 悬浮窗逻辑改善 | 已有改动的验收与小幅收尾 | 复用 [#18](https://github.com/Lanshan134/SimpleOrder/issues/18)，对照最新交互逐项验收；发现新增问题时独立记录 |
+| 悬浮窗事项悬停提示 | 已实现候选，待审阅与悬停验收 | [#35](https://github.com/Lanshan134/SimpleOrder/issues/35)、[草稿 PR #36](https://github.com/Lanshan134/SimpleOrder/pull/36) |
 | 管理面板交互改善 | 本轮暂不处理，保留待讨论 | [#31](https://github.com/Lanshan134/SimpleOrder/issues/31)：后续再确定具体问题及最终版本范围 |
 | 快速延期一天 | 已实现候选，待审阅与验收 | [#30](https://github.com/Lanshan134/SimpleOrder/issues/30)、[草稿 PR #33](https://github.com/Lanshan134/SimpleOrder/pull/33) |
 | 已完成事项单独隐藏 | 已实现候选，待审阅与验收 | [#29](https://github.com/Lanshan134/SimpleOrder/issues/29)、[草稿 PR #34](https://github.com/Lanshan134/SimpleOrder/pull/34) |
@@ -16,6 +17,12 @@
 备注增强、看板、顶部吸附与自动隐藏、手机端、云同步和 AI+ 记入[后续方向](backlog.md)，后续单独评估。看板目前保留为发展方向，尚无确定的页面或交互方案。
 
 ## 已确认设计与实现候选
+
+### 悬浮窗事项悬停提示
+
+第一行左侧为半粗名称，右侧为类别色点和类别；计划另显示一行计划类型。备注作为正文，保留换行，无备注时省略。移除状态、日期、时间、进度及操作说明。白色卡片独立于悬浮窗透明度，长备注可滚动，提示随文字缩放并约束在可用屏幕内，不抢输入焦点。
+
+候选实现与详细行为见 PR #36 中的 `docs/hover-card.md`，本机真实悬停和滚动体验待使用验收。
 
 ### 快速延期一天
 
@@ -47,11 +54,12 @@ SQLite schema 4 新增默认 0 的 `completed_hidden`，迁移前备份，失败
 
 ## Issue 与 PR 落地
 
-已建立 [v2.2.0 里程碑](https://github.com/Lanshan134/SimpleOrder/milestone/3)，聚焦现有功能的小幅交互优化；具体交付以纳入里程碑且验收通过的 Issue 为准。当前四项工作均已归入该里程碑，普通优先级为 `priority:P2`，负责人在认领时设置。
+已建立 [v2.2.0 里程碑](https://github.com/Lanshan134/SimpleOrder/milestone/3)，聚焦现有功能的小幅交互优化；具体交付以纳入里程碑且验收通过的 Issue 为准。当前五项工作均已归入该里程碑，普通优先级为 `priority:P2`，负责人在认领时设置。
 
 | 工作记录 | 当前阶段 | 下一步 |
 | --- | --- | --- |
 | [单独隐藏 #29](https://github.com/Lanshan134/SimpleOrder/issues/29) | 候选实现待审阅 | PR #34 审阅及剩余桌面复核 |
+| [悬停提示 #35](https://github.com/Lanshan134/SimpleOrder/issues/35) | 候选实现待审阅 | PR #36 审阅及真实悬停、滚动验收 |
 | [延期一天 #30](https://github.com/Lanshan134/SimpleOrder/issues/30) | 候选实现待审阅 | PR #33 审阅及独立编辑窗桌面复核 |
 | [管理面板 #31](https://github.com/Lanshan134/SimpleOrder/issues/31) | `status:discussion`，本轮暂不处理 | 后续排期时明确范围 |
 | [悬浮窗交互 #18](https://github.com/Lanshan134/SimpleOrder/issues/18) | `status:review` | 已有实现待实际操作验收，剩余问题另行明确范围 |
