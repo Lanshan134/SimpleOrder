@@ -14,6 +14,7 @@ SOURCES += \
     src/storage/store.cpp \
     src/ui/theme/appearance.cpp \
     src/ui/widgets/calendar.cpp \
+    src/ui/widgets/itemhovercard.cpp \
     src/ui/widgets/categorypopup.cpp \
     src/ui/widgets/planeditor.cpp \
     src/ui/widgets/smartentry.cpp \
@@ -26,6 +27,7 @@ SOURCES += \
     src/ui/windows/window.cpp \
     tests/calendar_smoke.cpp \
     tests/completion_visibility.cpp \
+    tests/hovercard_smoke.cpp \
     tests/entryparser_tests.cpp \
     tests/floating_smoke.cpp \
     tests/interaction_smoke.cpp \
@@ -40,6 +42,7 @@ HEADERS += \
     src/ui/theme/appearance.h \
     src/ui/theme/theme.h \
     src/ui/widgets/calendar.h \
+    src/ui/widgets/itemhovercard.h \
     src/ui/widgets/categorypopup.h \
     src/ui/widgets/editorwidgets.h \
     src/ui/widgets/planeditor.h \

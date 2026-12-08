@@ -124,6 +124,7 @@ class Controller : public QObject {
     void planFeedbackSmokeTest(const QString &directory);
     void postponeSmokeTest(const QString &directory);
     void completionVisibilitySmokeTest(const QString &directory);
+    void hoverCardSmokeTest(const QString &directory);
     void applyPreferences();
     bool visibleItem(const Item &) const;
     QList<Item> sortedItems(QList<Item>) const;

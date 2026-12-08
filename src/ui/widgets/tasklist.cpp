@@ -1,4 +1,5 @@
 #include "ui/widgets/tasklist.h"
+#include "ui/widgets/itemhovercard.h"
 #include "ui/theme/appearance.h"
 #include <QtWidgets>
 
@@ -336,6 +337,27 @@ bool TaskList::eventFilter(QObject *watched, QEvent *event) {
     }
     return QListWidget::eventFilter(watched, event);
 }
+bool TaskList::viewportEvent(QEvent *event) {
+    if (event->type() != QEvent::ToolTip || !property("itemHoverCards").toBool())
+        return QListWidget::viewportEvent(event);
+    auto help = static_cast<QHelpEvent *>(event);
+    auto row = itemAt(help->pos());
+    QToolTip::hideText();
+    if (!row || !row->data(Qt::UserRole).toLongLong() || nameEditor) {
+        if (hoverCard)
+            hoverCard->hide();
+        event->accept();
+        return true;
+    }
+    if (!hoverCard)
+        hoverCard = new ItemHoverCard(viewport());
+    const auto group = row->data(Qt::UserRole + 15).toString();
+    const QRect rowRect(viewport()->mapToGlobal(visualItemRect(row).topLeft()), visualItemRect(row).size());
+    hoverCard->showFor({row->text(), groupName(group), row->data(Qt::UserRole + 13).toString(),
+                       row->data(Qt::UserRole + 14).toString(), groupColor(group)}, help->globalPos(), rowRect);
+    event->accept();
+    return true;
+}
 bool TaskList::inCheck(const QPoint &p) const {
     return p.x() < scaled(this, 30);
 }
@@ -401,6 +423,8 @@ void TaskList::showActionFeedback(const QString &title, const QString &result) {
     toast->announce(name + " · " + result);
 }
 void TaskList::fill(const QList<Item> &items, bool headings) {
+    if (hoverCard)
+        hoverCard->hide();
     finishRename(false);
     QSignalBlocker block(this);
     // Refilling keeps the keyboard position: the same item, or the nearest item row if it has gone.
@@ -438,6 +462,9 @@ void TaskList::fill(const QList<Item> &items, bool headings) {
         row->setData(Qt::UserRole + 12, i.type == "plan" && !i.rule.isEmpty());
         row->setData(Qt::UserRole + 10, i.type == "task" && !i.done &&
                                            QDate::fromString(i.date, Qt::ISODate).isValid());
+        row->setData(Qt::UserRole + 13, i.notes);
+        row->setData(Qt::UserRole + 14, hoverPlanType(i));
+        row->setData(Qt::UserRole + 15, i.group);
         bool dates = !property("showDates").isValid() || property("showDates").toBool();
         bool times = !property("showTimes").isValid() || property("showTimes").toBool();
         bool counts = !property("showProgress").isValid() || property("showProgress").toBool();
