@@ -106,6 +106,8 @@ class Controller : public QObject {
     bool saveEditor();
     void complete(qint64, QDate occurrence = {}, TaskList *source = nullptr);
     void schedule(qint64, QDate);
+    void postponeDay(qint64, TaskList *source);
+    void showDraftAttention();
     bool add(const QString &, QDate = {});
     void settingsDialog();
     void layoutSmokeTest(const QString &directory);
@@ -119,6 +121,7 @@ class Controller : public QObject {
     void calendarEditorSmokeTest();
     void interactionSmokeTest(const QString &directory);
     void planFeedbackSmokeTest(const QString &directory);
+    void postponeSmokeTest(const QString &directory);
     void applyPreferences();
     bool visibleItem(const Item &) const;
     QList<Item> sortedItems(QList<Item>) const;

@@ -1,6 +1,118 @@
 #include "app/controller.h"
 #include "ui/widgets/smartentry.h"
 #include "ui/widgets/widgettools.h"
+
+void Controller::postponeSmokeTest(const QString &dir) {
+    auto require = [](bool ok, const char *label) { if (!ok) throw std::runtime_error(label); };
+    auto get = [this](qint64 id) {
+        for (auto i : store.all()) if (i.id == id) return i;
+        return Item{};
+    };
+    const auto previousDay = day;
+    QList<qint64> created;
+    auto task = [&](const QString &dateText) {
+        Item i;
+        i.title = "延期测试";
+        i.date = dateText;
+        i.time = "18:30";
+        i.notes = "保留备注";
+        i = store.save(i);
+        created << i.id;
+        return i;
+    };
+    selected = 0;
+    dirty = false;
+    fillEditor();
+    for (const auto &pair : QList<QPair<QString, QString>>{{"2024-02-28", "2024-02-29"},
+             {"2024-02-29", "2024-03-01"}, {"2026-12-31", "2027-01-01"},
+             {"2020-01-01", "2020-01-02"}}) {
+        auto i = task(pair.first);
+        refresh();
+        std::unique_ptr<QMenu> menu(tasks->createItemMenu(i.id));
+        auto action = menu ? menu->findChild<QAction *>("postponeDay") : nullptr;
+        require(action && action->isEnabled(), "dated task offers postpone menu");
+        action->trigger();
+        const auto saved = get(i.id);
+        require(saved.date == pair.second && saved.time == i.time && saved.notes == i.notes,
+                "postpone handles leap day, year boundary and overdue without changing fields");
+        require(day == previousDay && selected == 0, "postpone does not navigate or select");
+    }
+    auto i = task(QDate::currentDate().toString(Qt::ISODate));
+    refresh();
+    for (auto list : {tasks, all, dayItems, floatDay}) {
+        std::unique_ptr<QMenu> menu(list->createItemMenu(i.id));
+        require(menu && menu->findChild<QAction *>("postponeDay"), "shared list postpone menu");
+    }
+    postponeDay(i.id, tasks);
+    postponeDay(i.id, tasks);
+    require(get(i.id).date == QDate::currentDate().addDays(2).toString(Qt::ISODate), "consecutive postpones reread date");
+
+    selected = i.id;
+    refresh();
+    notes->setPlainText("未保存的备注");
+    const auto draft = editorContents();
+    const auto savedDate = get(i.id).date;
+    postponeDay(i.id, tasks);
+    require(get(i.id).date == savedDate && editorContents() == draft &&
+                editor->findChild<QFrame *>("draftAttention"), "own draft blocks postpone and highlights editor");
+    manager->grab().save(dir + "/postpone-draft-blocked.png");
+    auto other = task("2026-01-31");
+    postponeDay(other.id, tasks);
+    require(get(other.id).date == "2026-02-01" && editorContents() == draft && selected == i.id,
+            "other draft survives postpone");
+    dirty = false;
+    fillEditor();
+    postponeDay(i.id, tasks);
+    require(get(i.id).date != savedDate && date->text() == get(i.id).date, "clean editor follows postponed date");
+
+    for (int variant = 0; variant < 3; ++variant) {
+        auto excluded = task(variant == 0 ? QString() : "2026-01-01");
+        if (variant == 1) excluded.done = true;
+        if (variant == 2) excluded.type = "plan";
+        excluded = store.save(excluded);
+        // Fill directly so global completed filters cannot conceal a missing menu check.
+        TaskList list;
+        list.fill({excluded});
+        std::unique_ptr<QMenu> menu(list.createItemMenu(excluded.id));
+        require(menu && !menu->findChild<QAction *>("postponeDay"), "excluded items have no postpone entry");
+        postponeDay(excluded.id, tasks);
+        require(get(excluded.id).date == excluded.date, "controller also rejects excluded items");
+    }
+    settingsPreview = true;
+    postponeDay(other.id, tasks);
+    settingsPreview = false;
+    require(get(other.id).date == "2026-02-01", "preview blocks postpone");
+    // A stale menu must not postpone a task completed after the menu was opened.
+    refresh();
+    std::unique_ptr<QMenu> stale(tasks->createItemMenu(other.id));
+    auto completed = get(other.id);
+    completed.done = true;
+    store.save(completed);
+    stale->findChild<QAction *>("postponeDay")->trigger();
+    require(get(other.id).date == completed.date, "postpone revalidates stale menus");
+
+    const auto connection = "postpone-test-" + QUuid::createUuid().toString();
+    {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+        db.setDatabaseName(dir + "/tasks.sqlite");
+        require(db.open(), "open failure injection connection");
+        QSqlQuery query(db);
+        require(query.exec(QString("CREATE TRIGGER postpone_failure BEFORE UPDATE ON items WHEN OLD.id=%1 "
+                                   "BEGIN SELECT RAISE(ABORT,'postpone failure'); END").arg(i.id)), "create postpone failure trigger");
+        const auto beforeFailure = get(i.id).date;
+        bool rejected = false;
+        try { postponeDay(i.id, tasks); } catch (const std::exception &) { rejected = true; }
+        require(rejected && get(i.id).date == beforeFailure, "failed save preserves date");
+        require(query.exec("DROP TRIGGER postpone_failure"), "remove postpone failure trigger");
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(connection);
+    selected = 0;
+    dirty = false;
+    for (auto id : created) store.remove(id);
+    day = previousDay;
+    refresh();
+}
 #include "ui/windows/settings.h"
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -164,9 +276,10 @@ void Controller::interactionSmokeTest(const QString &dir) {
     const auto deleteId = make("右键删除验证", today);
     refresh();
     auto itemMenu = tasks->createItemMenu(deleteId);
-    require(itemMenu->actions().size() == 3 && itemMenu->actions()[0]->text() == "置顶" &&
-                itemMenu->actions()[1]->text() == "编辑事项" && itemMenu->actions()[2]->text() == "删除",
-            "floating menu has pin, full edit and delete in order");
+    require(itemMenu->actions().size() == 5 && itemMenu->actions()[0]->text() == "置顶" &&
+                itemMenu->actions()[1]->text() == "编辑事项" && itemMenu->actions()[2]->text() == "延期一天" &&
+                itemMenu->actions()[3]->isSeparator() && itemMenu->actions()[4]->text() == "删除",
+            "floating menu has pin, edit, postpone and separated delete in order");
     itemMenu->setAttribute(Qt::WA_DontShowOnScreen);
     itemMenu->popup(QPoint(100, 100));
     QApplication::processEvents();
@@ -176,13 +289,13 @@ void Controller::interactionSmokeTest(const QString &dir) {
         if (auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
             box->button(QMessageBox::No)->click();
     });
-    itemMenu->actions()[2]->trigger();
+    itemMenu->findChild<QAction *>("deleteItem")->trigger();
     require(stored(deleteId).id == deleteId, "cancelled deletion keeps the item");
     QTimer::singleShot(0, this, [] {
         if (auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
             box->button(QMessageBox::Yes)->click();
     });
-    itemMenu->actions()[2]->trigger();
+    itemMenu->findChild<QAction *>("deleteItem")->trigger();
     require(stored(deleteId).id == 0, "confirmed context deletion removes the item");
     delete itemMenu;
     // D12: in settings preview the circle does nothing.

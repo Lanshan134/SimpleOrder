@@ -387,9 +387,16 @@ void TaskList::showCompletionFeedback(const Item &before, const Item &after) {
         result = kind == "quota" ? "本周期已完成" : kind == "total" ? "目标已达成" : "本次已完成";
         result += QString(" · %1/%2").arg(after.progress).arg(after.target);
     }
+    showActionFeedback(after.title, result);
+}
+void TaskList::showActionFeedback(const QString &title, const QString &result) {
+    if (property("previewOnly").toBool())
+        return;
+    auto owner = window();
+    auto toast = dynamic_cast<PlanFeedbackToast *>(owner->findChild<QWidget *>("planFeedbackToast", Qt::FindDirectChildrenOnly));
     if (!toast)
         toast = new PlanFeedbackToast(owner);
-    const QString name = QFontMetrics(toast->font()).elidedText(after.title, Qt::ElideRight,
+    const QString name = QFontMetrics(toast->font()).elidedText(title, Qt::ElideRight,
                                                                qRound(120 * widgetScale(owner)));
     toast->announce(name + " · " + result);
 }
@@ -427,6 +434,8 @@ void TaskList::fill(const QList<Item> &items, bool headings) {
         row->setData(Qt::UserRole + 7, reschedulable(i));
         row->setData(Qt::UserRole + 8, i.progress);
         row->setData(Qt::UserRole + 9, i.target);
+        row->setData(Qt::UserRole + 10, i.type == "task" && !i.done &&
+                                           QDate::fromString(i.date, Qt::ISODate).isValid());
         bool dates = !property("showDates").isValid() || property("showDates").toBool();
         bool times = !property("showTimes").isValid() || property("showTimes").toBool();
         bool counts = !property("showProgress").isValid() || property("showProgress").toBool();
@@ -580,7 +589,17 @@ QMenu *TaskList::createItemMenu(qint64 id) {
         else if (edit)
             edit(id);
     });
+    if (row->data(Qt::UserRole + 10).toBool()) {
+        auto postpone = menu->addAction("延期一天");
+        postpone->setObjectName("postponeDay");
+        postpone->setEnabled(!property("previewOnly").toBool());
+        connect(postpone, &QAction::triggered, this, [this, id] {
+            if (postponeItem)
+                postponeItem(id);
+        });
+    }
     if (property("inlineRename").toBool()) {
+        menu->addSeparator();
         auto remove = new QWidgetAction(menu);
         remove->setText("删除");
         remove->setObjectName("deleteItem");

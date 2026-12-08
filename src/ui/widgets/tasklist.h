@@ -40,6 +40,7 @@ class TaskList : public QListWidget {
   public:
     std::function<void(qint64)> edit, contextEdit, complete, togglePin;
     std::function<void(qint64)> removeItem;
+    std::function<void(qint64)> postponeItem;
     std::function<bool(qint64, const QString &)> renameItem;
     QMenu *createItemMenu(qint64 id);
     explicit TaskList(QWidget *parent = nullptr);
@@ -50,6 +51,7 @@ class TaskList : public QListWidget {
     struct FeedbackFrame { qreal fraction, tick; };
     std::optional<FeedbackFrame> feedbackFrame(qint64 id) const;
     void showCompletionFeedback(const Item &before, const Item &after);
+    void showActionFeedback(const QString &name, const QString &result);
 
   protected:
     void mousePressEvent(QMouseEvent *event) override {
