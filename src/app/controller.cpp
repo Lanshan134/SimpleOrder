@@ -132,6 +132,7 @@ void Controller::bindList(TaskList *list) {
     // The floating lists open the independent editor and leave the manager where it is.
     const bool floatingList = list == pins || list == tasks || list == plans || list == floatDay;
     list->setProperty("inlineRename", floatingList);
+    list->setProperty("itemHoverCards", floatingList);
     list->renameItem = [this](qint64 id, const QString &name) {
         bool saved = false;
         guard([&] {
